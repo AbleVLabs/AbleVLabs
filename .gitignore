@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Scratch / export outputs (lana's out.json, etc.)
+out.*
+result.*
+
+# OS / editor
+.DS_Store
+.vscode/
