@@ -1,211 +1,121 @@
-# ablevlabs
+# AbleVLabs
 
-Small, friendly Python tools by **AbleVLabs** - each one takes something that
-usually feels intimidating and makes it feel easy.
-
-Two tools live in the package today: **kami**, a machine-learning tutor that
-builds your model *and* explains what it means in plain English, and **lana**, a
-weighted matchup engine that decides which of two or more records comes out on top.
-
----
-
-## kami - your machine-learning tutor
-
-You bring the data. kami brings the patience.
-
-Most machine-learning tools hand you a number and walk away. **kami stays.** It
-cleans your messy spreadsheet, trains a solid model, quietly catches the mistakes
-that trip up every beginner - and then it turns around and *explains the whole
-thing to you* in plain English, like a good tutor leaning over your shoulder.
-
-Three lines:
-
-```python
-from ablevlabs import kami
-
-df = kami.load("houses.csv")              # read it
-df = kami.clean(df)                        # tidy it
-result = kami.train(df, target="price")    # learn from it
-```
-
-...and kami talks back:
-
-```
-   ======================================================================
-   WHAT KAMI FOUND
-   ======================================================================
-   Question      Can 'price' be predicted from the other columns?
-   Answer        Yes - and quite well.
-
-   How good      R2 = 0.97. In plain terms, the model explains about 97% of
-                 why 'price' changes from one row to the next.
-   Typical miss  the model is usually off by about 17324 (e.g. predicted
-                 159179, actual 173500).
-   Verdict       [*****] Excellent
-   Confidence    Moderate - 60 unseen test rows.
-
-   What we learned:
-     - 'size_sqft' and 'age_years' look most related to 'price' (related to,
-       not necessarily the cause).
-     - There's real signal here - your columns do help predict 'price'.
-
-   Do next       kami.feature_importance(result)
-   ======================================================================
-```
-
-No jargon to google. No charts to squint at. Just the four things that matter:
-what's the question, how good is the answer, how much should you trust it, and
-what to do next.
-
-**[Open the full kami guide ->](docs/kami.md)**
-
----
-
-## lana - Logical Attribute Node Aligner
-
-Point `lana` at two records and it weighs them attribute by attribute, then
-tells you which one wins. It works on anything with comparable fields - job
-candidates, products, ML model runs, vehicles, portfolios, game characters.
-
-Unlike a *diff* tool (which tells you what changed between two versions of the
-same thing), `lana` is a *matchup* tool: it relates two distinct records and
-renders a weighted verdict based on the fields **you** decide matter most.
-
-### Install
+*A public laboratory of Python tools, built to make difficult things easier and shared in the open.*
 
 ```bash
 pip install ablevlabs
 ```
 
-Optional, for the DataFrame export:
-
-```bash
-pip install "ablevlabs[pandas]"
-```
-
-### Quick start
+Three independent tools ship in the package, each importable on its own:
 
 ```python
-from ablevlabs import lana
-
-laptop_a = {"name": "Aero 14",  "price": 1200, "ram_gb": 16, "battery_hrs": 10}
-laptop_b = {"name": "Vortex 15", "price": 1500, "ram_gb": 32, "battery_hrs": 8}
-
-result = lana.compare(
-    laptop_a, laptop_b,
-    priority={"ram_gb": 5, "battery_hrs": 2, "price": 2},  # 1-5: how much each matters
-    lower_better=["price"],                                # cheaper wins
-)
-
-lana.show(result)
+from ablevlabs import kami   # machine learning for beginners
+from ablevlabs import lana   # compare and rank anything
+from ablevlabs import vita   # a reps-in-reserve training coach
 ```
 
-```
-  Aero 14  vs  Vortex 15
-  --------------------------------------------------
-  battery_hrs           10 <-- 8          (priority 2)
-  name             Aero 14 !=  Vortex 15
-  price               1200 <-- 1500       (priority 2)
-  ram_gb                16 --> 32         (priority 5)
-  --------------------------------------------------
-  OVERALL: Vortex 15 wins   (Aero 14 44.4%  /  Vortex 15 55.6%)
-```
-
-The Aero wins two fields (battery, price) - but they're lower priority. The
-Vortex wins only RAM, but RAM is rated 5, and that one high-priority win
-carries the verdict. That is the whole point of `lana`.
-
-### How the verdict works
-
-Each field you list in `priority` is rated **1-5** (1 = barely matters,
-5 = matters most). Whichever record wins a field takes its full priority
-points; a tie splits them. The record with more total points wins overall.
-The per-field margins are shown as `delta`, but they do **not** secretly sway
-the verdict - winning a field is winning a field.
-
-### `compare()` options
-
-| Argument | What it does |
+| Reach for | when you want to |
 |---|---|
-| `a`, `b` | The two records (dicts). Required. |
-| `name_a`, `name_b` | Labels for the output. If omitted, lana reads a `name`/`model`/`id` field, else uses `A`/`B`. |
-| `priority` | `{field: 1-5}` - how much each numeric field counts toward the winner. |
-| `lower_better` | List of fields where a **smaller** number wins (price, latency, weight). |
-| `aliases` | `{variant: canonical}` to reconcile differing field names between records. |
-
-### Ranking many items - `rank()`
-
-`compare()` is head-to-head. To rank **three or more** records into a
-leaderboard, use `rank()`:
-
-```python
-from ablevlabs import lana
-
-fighters = [
-    {"name": "Goku",    "power_level": 9100,  "attack": 22, "defense": 14},
-    {"name": "Vegeta",  "power_level": 9000,  "attack": 25, "defense": 10},
-    {"name": "Frieza",  "power_level": 10500, "attack": 24, "defense": 16},
-]
-
-board = lana.rank(fighters, priority={"power_level": 5, "attack": 4, "defense": 3})
-lana.show(board)
-```
-
-```
-  LEADERBOARD
-  ------------------------------------------
-  * 1. Frieza             10.0 pts
-    2. Vegeta              4.33 pts
-    3. Goku               1.67 pts
-```
-
-Pass a **list** of records (names are read from each record's
-`name`/`model`/`id` field) or a **`{name: record}` dict**. Scoring is
-*rank-weighted*: on each field, items earn points by placement - best gets
-the field's full priority, worst gets 0, evenly spaced; ties split the
-average. For exactly two items, `rank()` matches `compare()`. If you omit
-`priority`, every numeric field shared by all items counts equally.
-
-All the exporters below (`show`, `to_json`, `to_csv`, `to_markdown`,
-`to_df`, `save`) work on `rank()` results too.
-
-### Getting the result out
-
-`compare()` returns a plain dict. From there:
-
-```python
-lana.show(result)         # readable scorecard (terminal)
-lana.to_json(result)      # JSON string
-lana.to_csv(result)       # CSV string (Excel / Sheets)
-lana.to_markdown(result)  # Markdown table (docs / GitHub)
-lana.to_df(result)        # pandas DataFrame (needs pandas)
-
-lana.save(result, "out.json")   # format chosen from the extension
-lana.save(result, "out.csv")
-lana.save(result, "out.md")
-```
-
-### Nested fields
-
-If a field holds a dict, `lana` compares inside it - shared keys get a winner,
-and keys unique to one side are flagged:
-
-```python
-a = {"stats": {"hp": 100, "atk": 20}}
-b = {"stats": {"hp": 80,  "atk": 30, "def": 5}}
-lana.show(lana.compare(a, b, "A", "B"))
-```
-
-### Guardrails
-
-- `priority` values must be **1-5**; anything else raises a clear `ValueError`.
-- Misspelled `priority`/`lower_better` field names emit a warning instead of
-  silently doing nothing.
-- Booleans are treated as text, not numbers (so `True`/`False` aren't scored
-  as `1`/`0`).
+| **kami** | go from a raw data file to a trained, explained model without getting lost in scikit-learn |
+| **lana** | decide which option wins, or rank a whole field, by the criteria that matter to you |
+| **vita** | know how many reps you have left, and plan your training sets around it |
 
 ---
 
+## kami: machine learning that teaches as you go
+
+`kami` wraps scikit-learn in a guided, beginner-first workflow. It catches the classic mistakes for you and explains them in plain English, and it teaches you what's happening as it happens, so you get smarter while you use it. It takes you the whole way from a raw file to real predictions.
+
+```python
+from ablevlabs import kami
+
+df = kami.load("houses.csv")            # opens CSV, Excel, JSON, Parquet, and more
+kami.look(df, target="price")           # understand the data before you model it
+result = kami.train(df, target="price") # trains a model, handling the usual traps
+kami.predict(result, new_houses)        # make predictions on new rows
+```
+
+What's inside:
+- **Understand your data:** `look`, `report`, `audit`, and `recommend` size up a dataset and suggest what to predict.
+- **Clean it:** `clean` tidies the common messes and explains each fix as it makes it.
+- **Train and compare:** `train` builds one model, and `bakeoff` trains several and ranks them best first.
+- **Trust it:** `feature_importance` and `plot_predictions` show what the model leaned on and how well it did.
+- **Use it:** `predict` scores new data, and `whatif` shows how a prediction shifts as you change one input.
+- **Charts in one line:** `bar`, `line`, `scatter`, `hist`, `pie`, `heatmap`, `quickplot`.
+- **A built-in classroom:** `info`, `learn`, `models`, `roadmap`, and `translate` explain the concepts and the jargon as you go.
+
+New to it? Run `kami.info()`.
+
+---
+
+## lana: compare and rank anything
+
+`lana` (Logical Attribute Node Aligner) weighs records field by field, using the priorities *you* set, and tells you which one wins. Hand it two records for a head-to-head verdict, or a whole list for a ranked leaderboard. It works on anything with comparable fields: job candidates, products, model runs, vehicles, game characters.
+
+```python
+from ablevlabs import lana
+
+a = {"name": "Zoro",  "power": 9100, "speed": 80}
+b = {"name": "Sanji", "power": 8800, "speed": 95}
+
+lana.show(lana.compare(a, b, priority={"power": 5, "speed": 3}))
+```
+
+Rank a whole field the same way:
+
+```python
+lana.show(lana.rank([a, b, c, d], priority={"power": 5, "speed": 3}))
+```
+
+What's inside:
+- **Two modes:** `compare` for a head-to-head, `rank` for a leaderboard across many records.
+- **Your priorities:** weight the fields that matter with `priority`, mark fields where smaller is better with `lower_better`, and smooth over mismatched key names with `aliases`.
+- **Results are just data:** every result is a plain dict, easy to inspect and reuse.
+- **Export anywhere:** `to_json`, `to_csv`, `to_markdown`, `to_df` (pandas), or `save()` straight to disk.
+
+See it live at [ablevlabs.com/lana.html](https://ablevlabs.com/lana.html).
+
+---
+
+## vita: your reps-in-reserve training coach
+
+`vita` (Vivanco Intelligent Training Assistant) answers the questions a lifter actually asks: how many reps do I have left, how many should I do, and what should today's sets look like? You calibrate a lift once from a couple of hard sets, and from then on `vita` estimates your reps in reserve on every set, tracks fatigue across the session, and prescribes what comes next. It runs on the Vivanco Proximity-to-Failure Model (VPFM).
+
+```python
+from ablevlabs import vita
+
+bench = vita.calibrate(weight1=315, reps1=5, weight2=275, reps2=9, name="Bench")
+w = vita.Workout(bench)
+w.target_reps(weight=275, rir=2)                 # reps to leave 2 in reserve, right now
+w.log_set(weight=275, reps=8)                    # log a set; get a coaching readout back
+w.build_plan(weight=275, target_rir=2, sets=5)   # prescribe today's sets
+```
+
+What's inside:
+- **Calibrate with confidence:** build a lift from your hard sets, and `vita` scores how much to trust it and flags any set that doesn't fit.
+- **Coaching on every set:** reps in reserve and RPE, a plain-language label, and advice on what to do next.
+- **Three ways to plan:** hold a target RIR, hold fixed reps, or run a top set with back-offs.
+- **Fit it to you:** feed in your own logged sessions and `vita` fits the fatigue model to your data, validating against held-out sets.
+- **Learn it fast:** `vita.help()` explains the ideas, and `vita.info()` lists every function in plain English.
+
+---
+
+## About AbleVLabs
+
+AbleVLabs is my public laboratory. It's where I learn, experiment, build things, break them, fix them, and share whatever I work out along the way. Every project is one more step from total beginner toward the engineer I'm trying to become. I believe in open source and in learning out loud, because almost every tool I use exists thanks to someone who shared their knowledge for free. This is me paying that back. If something I build helps even one person learn a little faster than I did, then it already did its job.
+
+---
+
+## Requirements
+
+Python 3.8+. Dependencies (`numpy`, `pandas`, `scikit-learn`, `matplotlib`) install automatically.
+
 ## License
 
-MIT (c) 2026 Carlos Able Vivanco / AbleVLabs - see [LICENSE](LICENSE).
+MIT © AbleVLabs
+
+## Links
+
+- [ablevlabs.com](https://ablevlabs.com)
+- [github.com/AbleVLabs](https://github.com/AbleVLabs)
+- [PyPI: ablevlabs](https://pypi.org/project/ablevlabs/)
