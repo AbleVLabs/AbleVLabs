@@ -33,6 +33,8 @@ from sklearn.ensemble import (
     RandomForestRegressor,
     GradientBoostingClassifier,
     GradientBoostingRegressor,
+    HistGradientBoostingClassifier,
+    HistGradientBoostingRegressor,
 )
 from sklearn.linear_model import LogisticRegression, LinearRegression, Ridge, Lasso
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
@@ -666,6 +668,7 @@ _MODEL_GROUPS = {
             "DecisionTreeRegressor",
             "RandomForestRegressor",
             "GradientBoostingRegressor",
+            "HistGradientBoostingRegressor",
         ],
         "Neural network": ["MLPRegressor"],
     },
@@ -678,6 +681,7 @@ _MODEL_GROUPS = {
             "DecisionTreeClassifier",
             "RandomForestClassifier",
             "GradientBoostingClassifier",
+            "HistGradientBoostingClassifier",
         ],
         "Neural network": ["MLPClassifier"],
     },
@@ -693,6 +697,7 @@ _MODELS_BY_NAME = {
         "DecisionTreeRegressor": DecisionTreeRegressor,
         "RandomForestRegressor": RandomForestRegressor,
         "GradientBoostingRegressor": GradientBoostingRegressor,
+        "HistGradientBoostingRegressor": HistGradientBoostingRegressor,
         "MLPRegressor": MLPRegressor,
     },
     "classification": {
@@ -703,6 +708,7 @@ _MODELS_BY_NAME = {
         "DecisionTreeClassifier": DecisionTreeClassifier,
         "RandomForestClassifier": RandomForestClassifier,
         "GradientBoostingClassifier": GradientBoostingClassifier,
+        "HistGradientBoostingClassifier": HistGradientBoostingClassifier,
         "MLPClassifier": MLPClassifier,
     },
 }
@@ -2848,10 +2854,44 @@ _LESSONS = {
         "avoid_when": ["Small tables (it overfits)", "You need speed", "You need to explain the model"],
         "try_it": 'result = kami.train(df, target="price", model="MLPRegressor")',
     },
+    "tabpfn": {
+        "title": "TabPFN & foundation models",
+        "teaser": "pre-trained: it reads your table without training on it",
+        "difficulty": "Advanced", "tag": "not built into kami - explainer",
+        "idea": "Every other model here starts from nothing. It stares at your rows, finds a "
+                "pattern, and that knowledge dies with your dataset. TabPFN shows up already "
+                "experienced: it was pre-trained on millions of synthetic tables, so it "
+                "recognises the shape of your problem the way a veteran doctor recognises a "
+                "symptom pattern - no study period. You hand it your data and it just answers, "
+                "with no fitting step at all.",
+        "how": "It's a 'Prior-data Fitted Network' - a transformer trained once, on millions of "
+               "generated datasets, to do prediction itself. Your rows go in as context and the "
+               "answers come out in a single pass (in-context learning), the way a language "
+               "model answers from a prompt. TabPFN v2 landed in Nature in early 2025; v2.5 "
+               "handles roughly 100,000 rows and 2,000 columns. On small-to-medium benchmarks "
+               "these models now regularly beat gradient-boosted trees - the first time anything "
+               "has seriously challenged boosting on tables. TabICL and Google's TabFM are "
+               "chasing the same idea.",
+        "use_when": ["You have a small or medium table and want state-of-the-art accuracy",
+                     "You have very little data (this is where it shines brightest)",
+                     "You want a strong answer without tuning anything"],
+        "avoid_when": ["Very large tables - gradient boosting is still the practical champion at scale",
+                       "You need to explain WHY it predicted something",
+                       "You can't add heavy dependencies (it needs PyTorch and downloaded weights)",
+                       "You're on a slow machine with no GPU"],
+        "try_it": 'champ = kami.bakeoff(df, target="...")   # get an honest baseline first',
+        "explainer": True,
+        "note": "Kami doesn't ship TabPFN, on purpose: it needs PyTorch and downloaded model "
+                "weights, which would make installing kami far heavier for everyone. To try it "
+                "yourself, `pip install tabpfn` - it copies scikit-learn's .fit()/.predict() "
+                "style, so what you've learned here carries straight over. Race it against "
+                "kami.bakeoff()'s winner and see if it really wins on YOUR data.",
+    },
 }
 
 _LESSON_ORDER = ["linear", "ridge", "lasso", "logistic", "knn", "decisiontree",
-                 "randomforest", "gradientboosting", "naivebayes", "svm", "neuralnet"]
+                 "randomforest", "gradientboosting", "naivebayes", "svm", "neuralnet",
+                 "tabpfn"]
 
 _LESSON_ALIASES = {
     "linearregression": "linear", "linear": "linear", "ols": "linear",
@@ -2866,6 +2906,10 @@ _LESSON_ALIASES = {
     "randomforestclassifier": "randomforest", "forest": "randomforest", "rf": "randomforest",
     "gradientboosting": "gradientboosting", "gradientboostingregressor": "gradientboosting",
     "gradientboostingclassifier": "gradientboosting", "boosting": "gradientboosting", "gbm": "gradientboosting",
+    "histgradientboosting": "gradientboosting", "histgradientboostingregressor": "gradientboosting",
+    "histgradientboostingclassifier": "gradientboosting", "histboosting": "gradientboosting",
+    "tabpfn": "tabpfn", "tabularfoundationmodel": "tabpfn", "foundationmodel": "tabpfn",
+    "tabfm": "tabpfn", "tabicl": "tabpfn", "priordatafittednetwork": "tabpfn", "pfn": "tabpfn",
     "gaussiannb": "naivebayes", "naivebayes": "naivebayes", "nb": "naivebayes", "bayes": "naivebayes",
     "svr": "svm", "svc": "svm", "svm": "svm", "supportvector": "svm", "supportvectormachine": "svm",
     "mlpregressor": "neuralnet", "mlpclassifier": "neuralnet", "mlp": "neuralnet",
@@ -2895,8 +2939,13 @@ def _print_lesson(fam: str) -> None:
     _emit("MAYBE NOT WHEN")
     for s in L["avoid_when"]:
         _emit(_wrap(f"- {s}", first="   ", indent="     "))
+    if L.get("note"):
+        _emit("")
+        _emit("WORTH KNOWING")
+        _emit(_wrap(L["note"], first="   ", indent="   "))
     _emit("")
-    _emit("TRY IT")
+    # some lessons explain a model kami doesn't ship, so "TRY IT" would mislead
+    _emit("WHERE TO START" if L.get("explainer") else "TRY IT")
     _emit(f"   {L['try_it']}")
     _emit(bar)
 
@@ -4155,6 +4204,35 @@ _BAKEOFF_MODELS = {
     ],
 }
 
+# Above this many rows, use scikit-learn's histogram-based boosting instead of the
+# plain kind. It buckets each number column into bins first, so it trains in a
+# fraction of the time on big tables (and handles blanks natively). On small
+# tables the plain version is just as fast, so there's nothing to gain by
+# switching - which is why this is size-aware instead of always-on.
+_BIG_TABLE_ROWS = 10_000
+
+_FAST_BOOSTING = {
+    "GradientBoostingRegressor": "HistGradientBoostingRegressor",
+    "GradientBoostingClassifier": "HistGradientBoostingClassifier",
+}
+
+
+def _pick_boosting(candidates, n_rows):
+    """Swap in the histogram-based booster when the table is big enough to benefit.
+
+    Returns (models_to_race, note_or_None).
+    """
+    if n_rows < _BIG_TABLE_ROWS:
+        return list(candidates), None
+    swapped = [_FAST_BOOSTING.get(c, c) for c in candidates]
+    if swapped == list(candidates):
+        return swapped, None
+    return swapped, (
+        f"You've got {n_rows:,} rows, so I'm racing HistGradientBoosting instead of the "
+        "plain one - it bins the numbers first and trains far quicker on tables this "
+        "size, usually scoring the same or better."
+    )
+
 
 def _bakeoff_why(name: str) -> str:
     """A plain-English, honest guess at why a given model family tends to win."""
@@ -4192,6 +4270,8 @@ _BAKEOFF_TRADEOFF = {
     "randomforestregressor": "strong with no tuning, but harder to explain than one tree",
     "gradientboostingclassifier": "often the most accurate, but slower to train",
     "gradientboostingregressor": "often the most accurate, but slower to train",
+    "histgradientboostingclassifier": "boosting's accuracy at a fraction of the training time",
+    "histgradientboostingregressor": "boosting's accuracy at a fraction of the training time",
     "kneighborsclassifier": "no real training step, but slows down as data grows",
     "kneighborsregressor": "no real training step, but slows down as data grows",
     "gaussiannb": "extremely fast, but it assumes the columns are independent",
@@ -4241,8 +4321,11 @@ def bakeoff(data: pd.DataFrame, target: str = None, explain: str = "guide",
 
     task = _detect_task(data[target], None)
 
+    speed_note = None
     if models == "default" or models is None:
-        candidates = _BAKEOFF_MODELS[task]
+        # only the default roster gets the size-aware swap; an explicit list is
+        # always raced exactly as asked
+        candidates, speed_note = _pick_boosting(_BAKEOFF_MODELS[task], len(data))
     elif isinstance(models, str):
         candidates = [models]
     else:
@@ -4292,6 +4375,10 @@ def bakeoff(data: pd.DataFrame, target: str = None, explain: str = "guide",
         explain, 1,
     )
     _say("", explain, 1)
+
+    if speed_note:
+        _say(_wrap(f"Kami: {speed_note}"), explain, 1)
+        _say("", explain, 1)
 
     if auto_note:
         _say(_wrap(f"Kami: {auto_note}"), explain, 1)

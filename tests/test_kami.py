@@ -1248,6 +1248,110 @@ def test_learn_unknown_model_errors():
         kami.learn("xgboost")
 
 
+# --- tabular foundation models (TabPFN) : explainer lesson ------------------
+
+
+def test_tabpfn_lesson_is_in_the_menu(capsys):
+    kami.learn()
+    out = capsys.readouterr().out
+    assert "TabPFN" in out
+
+
+def test_tabpfn_lesson_shows_the_usual_sections(capsys):
+    kami.learn("TabPFN")
+    out = capsys.readouterr().out
+    assert "KAMI ACADEMY" in out
+    assert "THE IDEA" in out
+    assert "HOW IT WORKS" in out
+    assert "GOOD FIT WHEN" in out
+    assert "MAYBE NOT WHEN" in out
+
+
+def test_tabpfn_lesson_is_honest_about_not_shipping_it(capsys):
+    kami.learn("TabPFN")
+    out = capsys.readouterr().out
+    flat = " ".join(out.split())
+    # it must not pretend to be a kami model
+    assert "WHERE TO START" in out
+    assert "TRY IT" not in out
+    assert "WORTH KNOWING" in out
+    assert "pip install tabpfn" in flat
+
+
+def test_tabpfn_lesson_accepts_aliases(capsys):
+    for alias in ("tabfm", "pfn", "foundation model", "TabICL"):
+        kami.learn(alias)
+        assert "TabPFN" in capsys.readouterr().out, alias
+
+
+# --- histogram boosting: the fast booster for big tables --------------------
+
+
+def test_hist_boosting_is_a_known_model_for_both_tasks():
+    assert "HistGradientBoostingRegressor" in kami._MODELS_BY_NAME["regression"]
+    assert "HistGradientBoostingClassifier" in kami._MODELS_BY_NAME["classification"]
+
+
+def test_models_menu_lists_hist_boosting(capsys):
+    kami.models("regression")
+    assert "HistGradientBoostingRegressor" in capsys.readouterr().out
+
+
+def test_hist_boosting_trains_end_to_end():
+    r = kami.train(
+        _div_regression_signal(),
+        target="price",
+        model="HistGradientBoostingRegressor",
+        explain="silent",
+    )
+    assert r.score is not None
+    assert r.model_name
+
+
+def test_hist_boosting_lesson_maps_to_the_boosting_lesson(capsys):
+    kami.learn("HistGradientBoostingRegressor")
+    assert "Gradient Boosting" in capsys.readouterr().out
+
+
+def test_small_tables_keep_the_plain_booster():
+    """Below the size threshold there's nothing to gain, so don't swap."""
+    models, note = kami._pick_boosting(kami._BAKEOFF_MODELS["regression"], 500)
+    assert "GradientBoostingRegressor" in models
+    assert "HistGradientBoostingRegressor" not in models
+    assert note is None
+
+
+def test_big_tables_swap_in_the_fast_booster():
+    models, note = kami._pick_boosting(
+        kami._BAKEOFF_MODELS["classification"], kami._BIG_TABLE_ROWS + 1
+    )
+    assert "HistGradientBoostingClassifier" in models
+    assert "GradientBoostingClassifier" not in models
+    assert note and "quicker" in note  # and it explains itself
+
+
+def test_boosting_swap_keeps_every_other_model():
+    base = kami._BAKEOFF_MODELS["regression"]
+    models, _ = kami._pick_boosting(base, kami._BIG_TABLE_ROWS + 1)
+    assert len(models) == len(base)
+    for name in base:
+        if name != "GradientBoostingRegressor":
+            assert name in models
+
+
+def test_bakeoff_explicit_model_list_is_never_swapped(capsys):
+    """An explicit models=[...] must be raced exactly as asked, whatever the size."""
+    kami.bakeoff(
+        _div_regression_signal(),
+        target="price",
+        models=["GradientBoostingRegressor"],
+        explain="guide",
+    )
+    out = capsys.readouterr().out
+    assert "GradientBoostingRegressor" in out
+    assert "HistGradientBoosting" not in out
+
+
 # --- plain-English feature importance ---------------------------------------
 
 

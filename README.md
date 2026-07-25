@@ -42,7 +42,7 @@ What's inside:
 - **Trust it:** `feature_importance` and `plot_predictions` show what the model leaned on and how well it did.
 - **Use it:** `predict` scores new data, and `whatif` shows how a prediction shifts as you change one input.
 - **Charts in one line:** `bar`, `line`, `scatter`, `hist`, `pie`, `heatmap`, `quickplot`.
-- **A built-in classroom:** `info`, `learn`, `models`, `roadmap`, and `translate` explain the concepts and the jargon as you go.
+- **A built-in classroom:** `info`, `learn`, `models`, `roadmap`, and `translate` explain the concepts and the jargon as you go — including `learn("TabPFN")` on the tabular foundation models now challenging gradient boosting.
 
 New to it? Run `kami.info()`.
 
