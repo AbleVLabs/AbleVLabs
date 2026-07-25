@@ -4,16 +4,24 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ablevlabs"
-version = "0.2.0"
-description = "AbleVLabs tools. Includes lana, a weighted record-comparison engine that weighs two records attribute by attribute and tells you which wins."
+version = "0.7.0"
+description = "AbleVLabs tools: kami, a machine-learning tutor that builds models and explains them in plain English; lana, a weighted record-comparison engine that weighs records attribute by attribute and tells you which wins; and vita, a resistance-training coach that estimates reps in reserve and tracks fatigue, powered by the Vivanco Proximity-to-Failure Model."
 readme = "README.md"
 requires-python = ">=3.8"
 license = { text = "MIT" }
 authors = [{ name = "AbleVLabs" }]
-keywords = ["comparison", "compare", "records", "json", "weighted", "matchup", "data", "analysis"]
+keywords = [
+    "machine-learning", "scikit-learn", "regression", "classification",
+    "explainable", "data-science", "education", "tutor",
+    "comparison", "compare", "records", "json", "weighted", "matchup", "data", "analysis",
+    "fitness", "strength-training", "resistance-training", "coaching",
+    "reps-in-reserve", "rir", "rpe", "hypertrophy", "fatigue",
+]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
+    "Intended Audience :: Education",
+    "Intended Audience :: Science/Research",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.8",
@@ -21,13 +29,16 @@ classifiers = [
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Software Development :: Libraries :: Python Modules",
     "Topic :: Scientific/Engineering :: Information Analysis",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = [
     "numpy",
     "pandas",
     "scikit-learn",
+    "matplotlib",
 ]
 
 [project.urls]
@@ -35,7 +46,7 @@ Homepage = "https://ablevlabs.com"
 Repository = "https://github.com/AbleVLabs"
 
 [project.optional-dependencies]
-dev = ["pytest", "build"]
+dev = ["pytest", "build", "twine"]
 files = [
     "openpyxl",   # Excel   (.xlsx)
     "pyarrow",    # Parquet, Feather, ORC
@@ -43,5 +54,10 @@ files = [
     "lxml",       # XML
 ]
 
+# List every package AND subpackage that should ship. `vita` is a subpackage
+# (a folder with its own __init__.py), so it must be named explicitly here —
+# otherwise `pip install ablevlabs` would omit it. Add any future subpackages
+# to this list too. (Alternatively, replace this whole block with automatic
+# discovery:  [tool.setuptools.packages.find] \n include = ["ablevlabs", "ablevlabs.*"] )
 [tool.setuptools]
-packages = ["ablevlabs"]
+packages = ["ablevlabs", "ablevlabs.vita"]

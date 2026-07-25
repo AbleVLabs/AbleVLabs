@@ -1,0 +1,21 @@
+# Personal scan results — never commit (they describe YOUR machine/network)
+my_posture.json
+python_audit.json
+network_devices.json
+my_dashboard.html
+
+# Generated threat-feed data (regenerate anytime by running the tool)
+real_vulns.csv
+real_dashboard.html
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Editor / OS noise
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini

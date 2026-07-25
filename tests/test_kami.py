@@ -991,6 +991,143 @@ def test_bakeoff_rejects_none():
         kami.bakeoff(None, target="price")
 
 
+# --- bakeoff: the full metric table, not just one number --------------------
+
+
+def _div_imbalanced_classification():
+    """Lopsided classes: ~92% 'no'. Accuracy flatters a model that never says 'yes'."""
+    rng = np.random.default_rng(21)
+    n = 400
+    score = rng.normal(0, 1, n)
+    noise = rng.normal(0, 1, n)
+    fraud = np.where(score > 1.75, "yes", "no")
+    return pd.DataFrame({"score": score, "noise": noise, "fraud": fraud})
+
+
+def test_bakeoff_classification_shows_precision_recall_f1(capsys):
+    kami.bakeoff(_div_mixed_classification(), target="churn", explain="guide")
+    out = capsys.readouterr().out
+    assert "Precision" in out
+    assert "Recall" in out
+    assert "F1" in out
+
+
+def test_bakeoff_regression_shows_r2_mae_rmse(capsys):
+    kami.bakeoff(_div_regression_signal(), target="price", explain="guide")
+    out = capsys.readouterr().out
+    assert "R2" in out
+    assert "MAE" in out
+    assert "RMSE" in out
+
+
+def test_extra_metrics_works_with_text_labels():
+    """precision/recall/f1 must survive 'yes'/'no' labels, not just 0/1."""
+    r = kami.train(_div_mixed_classification(), target="churn", explain="silent")
+    mets = kami._extra_metrics(r)
+    for key in ("accuracy", "precision", "recall", "f1"):
+        assert key in mets, f"{key} missing for text labels"
+        assert 0.0 <= mets[key] <= 1.0
+
+
+def test_extra_metrics_includes_roc_auc_when_probabilities_exist():
+    r = kami.train(
+        _div_mixed_classification(),
+        target="churn",
+        model="RandomForestClassifier",
+        explain="silent",
+    )
+    mets = kami._extra_metrics(r)
+    assert "roc_auc" in mets
+    assert 0.0 <= mets["roc_auc"] <= 1.0
+
+
+def test_extra_metrics_regression_keys():
+    r = kami.train(_div_regression_signal(), target="price", explain="silent")
+    mets = kami._extra_metrics(r)
+    assert set(mets) == {"r2", "mae", "rmse"}
+    assert mets["rmse"] >= mets["mae"] - 1e-9  # RMSE can never be below MAE
+
+
+def test_bakeoff_auto_switches_to_f1_when_classes_are_lopsided(capsys):
+    kami.bakeoff(_div_imbalanced_classification(), target="fraud", explain="guide")
+    out = capsys.readouterr().out
+    assert "ranked by f1" in out
+    # kami word-wraps its prose, so a phrase can straddle a line break. Collapse
+    # whitespace before matching, or the assertion breaks on wrapping alone.
+    flat = " ".join(out.split())
+    assert "would flatter" in flat  # it explains WHY it switched
+
+
+def test_bakeoff_rank_by_choice_is_respected(capsys):
+    kami.bakeoff(
+        _div_mixed_classification(), target="churn", rank_by="recall", explain="guide"
+    )
+    out = capsys.readouterr().out
+    assert "ranked by recall" in out
+
+
+def test_bakeoff_rank_by_winner_really_is_top_on_that_metric():
+    df = _div_mixed_classification()
+    best = kami.bakeoff(df, target="churn", rank_by="f1", explain="silent")
+    winner_f1 = kami._extra_metrics(best)["f1"]
+    for name in ("LogisticRegression", "GaussianNB", "DecisionTreeClassifier"):
+        other = kami.train(df, target="churn", model=name, explain="silent")
+        assert winner_f1 >= kami._extra_metrics(other)["f1"] - 1e-9
+
+
+def test_bakeoff_lower_is_better_metric_ranks_ascending():
+    """RMSE is a loss: the winner must have the SMALLEST value, not the largest."""
+    df = _div_regression_signal()
+    best = kami.bakeoff(df, target="price", rank_by="rmse", explain="silent")
+    winner_rmse = kami._extra_metrics(best)["rmse"]
+    for name in ("LinearRegression", "DecisionTreeRegressor"):
+        other = kami.train(df, target="price", model=name, explain="silent")
+        assert winner_rmse <= kami._extra_metrics(other)["rmse"] + 1e-9
+
+
+def test_bakeoff_bad_rank_by_errors():
+    with pytest.raises(ValueError, match="isn't a"):
+        kami.bakeoff(_div_regression_signal(), target="price", rank_by="accuracy")
+
+
+def test_bakeoff_unknown_model_errors():
+    with pytest.raises(ValueError, match="doesn't know"):
+        kami.bakeoff(_div_regression_signal(), target="price", models=["NoSuchModel"])
+
+
+def test_bakeoff_can_race_a_chosen_shortlist(capsys):
+    kami.bakeoff(
+        _div_regression_signal(),
+        target="price",
+        models=["LinearRegression", "Ridge"],
+        explain="guide",
+    )
+    out = capsys.readouterr().out
+    assert "LinearRegression" in out
+    assert "Ridge" in out
+    assert "RandomForestRegressor" not in out
+
+
+def test_bakeoff_medals_can_be_turned_off(capsys):
+    kami.bakeoff(
+        _div_regression_signal(), target="price", medals=False, explain="guide"
+    )
+    out = capsys.readouterr().out
+    assert "1st" not in out
+    assert "MODEL BAKEOFF" in out  # the table still prints
+
+
+def test_bakeoff_silent_prints_nothing(capsys):
+    kami.bakeoff(_div_regression_signal(), target="price", explain="silent")
+    assert capsys.readouterr().out.strip() == ""
+
+
+def test_bakeoff_teacher_explains_each_metric(capsys):
+    kami.bakeoff(_div_mixed_classification(), target="churn", explain="teacher")
+    out = capsys.readouterr().out
+    assert "how often it was right overall" in out
+
+
 # --- preprocessing consolidation (train/predict no longer drift) ------------
 
 

@@ -40,7 +40,16 @@ from sklearn.neighbors import KNeighborsClassifier, KNeighborsRegressor
 from sklearn.svm import SVC, SVR
 from sklearn.naive_bayes import GaussianNB
 from sklearn.neural_network import MLPClassifier, MLPRegressor
-from sklearn.metrics import accuracy_score, r2_score, mean_squared_error
+from sklearn.metrics import (
+    accuracy_score,
+    r2_score,
+    mean_squared_error,
+    mean_absolute_error,
+    precision_score,
+    recall_score,
+    f1_score,
+    roc_auc_score,
+)
 
 
 # --- how much does Kami explain? ---------------------------------------------
@@ -929,6 +938,7 @@ class KamiResult:
         fill_values=None,
         eval_actual=None,
         eval_pred=None,
+        eval_proba=None,
         impute=None,
         text_cols=None,
         date_cols=None,
@@ -956,6 +966,10 @@ class KamiResult:
         self.fill_values = fill_values or {}
         self._eval_actual = eval_actual      # true values from the held-out test rows
         self._eval_pred = eval_pred          # what the model predicted for those rows
+        # predicted probabilities for those same rows, when the model can give them.
+        # ROC AUC needs confidence scores, not just the final label, so without this
+        # we could never report it. None for regression or models with no predict_proba.
+        self._eval_proba = eval_proba
         # preprocessing learned during training, reused verbatim at predict time so
         # the two never drift apart (e.g. predict fills blanks with the TRAINING median,
         # not a median recomputed from whatever new rows happen to come in):
@@ -1253,7 +1267,8 @@ def info() -> None:
     _emit(rule)
     _emit("BUILD A MODEL  -  learn the pattern in your data")
     _emit("   result = kami.train(df, target='X')     build a model (safe default picked)")
-    _emit("   champ  = kami.bakeoff(df, target='X')   auto-try many models, keep the best")
+    _emit("   champ  = kami.bakeoff(df, target='X')   race many models, full metric table")
+    _emit("       ...(df, target='X', rank_by='f1')    rank by what YOU care about")
     _emit("   kami.models()                           list every model you can choose")
     _emit("   (the options for kami.train are listed further down.)")
     _emit("")
@@ -2191,6 +2206,7 @@ def train(
         score, rmse, eval_actual, eval_pred, n_folds, spread = _crossval_and_report(
             model, X, y, detected, target, explain, random_state
         )
+        eval_proba = None      # cross-validation reports labels only, not probabilities
         n_test = None
         baseline = (
             float(y.value_counts(normalize=True).max())
@@ -2272,6 +2288,14 @@ def train(
             )
         eval_actual = np.asarray(y_test)
         eval_pred = np.asarray(preds)
+        # keep the probabilities too, so metrics like ROC AUC can be worked out later
+        # from this same held-out split. Not every model offers them, so never assume.
+        eval_proba = None
+        if detected == "classification" and hasattr(model, "predict_proba"):
+            try:
+                eval_proba = np.asarray(model.predict_proba(X_test))
+            except Exception:
+                eval_proba = None
 
     # the plain-English takeaway: what we found, what it means, how sure to be
     conf_level, conf_reason = _confidence(
@@ -2342,6 +2366,7 @@ def train(
         fill_values=fill_values,
         eval_actual=eval_actual,
         eval_pred=eval_pred,
+        eval_proba=eval_proba,
         impute=impute,
         text_cols=prep_text_cols,
         cat_keep=cat_keep,
@@ -3976,6 +4001,143 @@ def clean(data: pd.DataFrame, explain: str = "guide") -> pd.DataFrame:
 
 
 # ======================================================================
+# SCORECARDS BEYOND ACCURACY
+# One number never tells the whole story. On lopsided data ("99% of emails
+# aren't spam") a model can score 99% accuracy by never spotting spam at all -
+# so kami works out the metrics that actually reveal that, and teaches the
+# difference. Everything here is computed from the SAME held-out rows train()
+# already scored on, so nothing is re-fitted and nothing leaks.
+# ======================================================================
+
+# label -> (key, "higher is better?", plain-English meaning)
+_METRIC_HELP = {
+    "accuracy":  "how often it was right overall",
+    "precision": "when it said yes, how often it was right",
+    "recall":    "of all the real yeses, how many it caught",
+    "f1":        "precision and recall balanced into one number",
+    "roc_auc":   "how well it separates the classes, across every cut-off",
+    "r2":        "how much of the variation it explains",
+    "mae":       "average miss, in your target's own units",
+    "rmse":      "like MAE but punishes big misses harder",
+}
+
+# metrics where a SMALLER number is better (everything else: bigger is better)
+_LOWER_IS_BETTER = {"mae", "rmse"}
+
+
+def _extra_metrics(result) -> dict:
+    """Work out the fuller metric set for one trained result.
+
+    Uses the held-out actual/predicted values the result already carries, so this
+    is honest (never scored on training rows) and costs no extra fitting.
+    Returns {} if the result kept no evaluation data.
+    """
+    actual, pred = result._eval_actual, result._eval_pred
+    if actual is None or pred is None or len(actual) == 0:
+        return {}
+
+    out = {}
+    if result.task == "classification":
+        classes = list(pd.unique(np.asarray(actual)))
+        n_classes = len(classes)
+        out["accuracy"] = float(accuracy_score(actual, pred))
+        # 'binary' averaging only makes sense with exactly 2 classes; with more,
+        # weighted averaging keeps every class represented in proportion.
+        # Careful: 'binary' also needs to know which label counts as "yes", and it
+        # assumes 1. With labels like 'yes'/'no' or 'spam'/'ham' that raises, so we
+        # name the positive label explicitly and fall back to weighted if unsure.
+        attempts = []
+        if n_classes == 2:
+            if set(classes) <= {0, 1, True, False}:
+                attempts.append({"average": "binary"})
+            else:
+                pos = sorted(classes, key=lambda c: str(c))[-1]   # stable, predictable
+                attempts.append({"average": "binary", "pos_label": pos})
+        attempts.append({"average": "weighted"})
+        for kw in attempts:
+            try:
+                kw = dict(kw, zero_division=0)
+                out["precision"] = float(precision_score(actual, pred, **kw))
+                out["recall"] = float(recall_score(actual, pred, **kw))
+                out["f1"] = float(f1_score(actual, pred, **kw))
+                break
+            except Exception:
+                continue
+        # ROC AUC needs probabilities, and only some models provide them
+        proba = getattr(result, "_eval_proba", None)
+        if proba is not None:
+            proba = np.asarray(proba)
+            try:
+                if n_classes == 2 and proba.ndim == 2 and proba.shape[1] == 2:
+                    # column 1 of predict_proba belongs to classes_[1], so that's the
+                    # label we must tell roc_auc_score to treat as the positive one
+                    known = list(getattr(result.raw, "classes_", []))
+                    if len(known) == 2:
+                        try:
+                            out["roc_auc"] = float(
+                                roc_auc_score(actual, proba[:, 1], pos_label=known[1])
+                            )
+                        except TypeError:      # very old sklearn: no pos_label here
+                            out["roc_auc"] = float(roc_auc_score(actual, proba[:, 1]))
+                    else:
+                        out["roc_auc"] = float(roc_auc_score(actual, proba[:, 1]))
+                else:
+                    out["roc_auc"] = float(
+                        roc_auc_score(actual, proba, multi_class="ovr", average="weighted")
+                    )
+            except Exception:
+                pass
+    else:
+        out["r2"] = float(r2_score(actual, pred))
+        out["mae"] = float(mean_absolute_error(actual, pred))
+        out["rmse"] = float(np.sqrt(mean_squared_error(actual, pred)))
+    return out
+
+
+def _fmt_metric(key: str, value) -> str:
+    """Format one metric for display: rates as percentages, errors in real units."""
+    if value is None:
+        return "-"
+    if key in ("accuracy", "precision", "recall", "f1"):
+        return f"{value:.1%}"
+    if key in ("r2", "roc_auc"):
+        return f"{value:.3f}"
+    return _fmt_num(round(float(value), 3))
+
+
+def _show_table(headers, rows, title: str, explain: str = "guide") -> None:
+    """Print a multi-column table (the scorecard's wider cousin).
+
+    _show_scorecard handles label/value pairs; this handles a real grid, which is
+    what a several-models-by-several-metrics comparison needs.
+    """
+    if _LEVELS.get(explain, 1) < 1:
+        return
+    if _in_jupyter():
+        try:
+            from IPython.display import display
+            display(pd.DataFrame(rows, columns=headers).set_index(headers[0]))
+            return
+        except Exception:
+            pass
+    cells = [[str(h) for h in headers]] + [[str(c) for c in r] for r in rows]
+    widths = [max(len(row[i]) for row in cells) for i in range(len(headers))]
+    def line(cs):
+        # first column left-aligned (names), the numbers right-aligned
+        parts = [cs[0].ljust(widths[0])]
+        parts += [cs[i].rjust(widths[i]) for i in range(1, len(cs))]
+        return "  ".join(parts)
+    body = [line(cells[0]), "  ".join("-" * w for w in widths)]
+    body += [line(c) for c in cells[1:]]
+    inner = max([len(title)] + [len(b) for b in body])
+    bar = "   +" + "-" * (inner + 2) + "+"
+    out = [bar, f"   | {title.ljust(inner)} |", bar]
+    out += [f"   | {b.ljust(inner)} |" for b in body]
+    out.append(bar)
+    _emit("\n".join(out))
+
+
+# ======================================================================
 # MODEL BAKEOFF  -  kami.bakeoff(df, target='...')
 # Train several beginner-friendly models on the same data, rank them, name a
 # winner, and explain why it likely won. Reuses train() for every candidate, so
@@ -4017,15 +4179,52 @@ def _bakeoff_why(name: str) -> str:
     return "It simply scored highest on the held-out test data."
 
 
+# What each family gives up or gains besides raw score. Score is never the whole
+# decision: a model you can explain to your boss may beat one that's 0.4% better.
+_BAKEOFF_TRADEOFF = {
+    "linearregression": "easy to interpret - each column gets one clear coefficient",
+    "logisticregression": "easy to interpret and fast, and it gives calibrated probabilities",
+    "ridge": "like linear regression but steadier when columns overlap",
+    "lasso": "interpretable, and it zeroes out columns it finds useless",
+    "decisiontreeclassifier": "readable as a flowchart of yes/no questions",
+    "decisiontreeregressor": "readable as a flowchart of yes/no questions",
+    "randomforestclassifier": "strong with no tuning, but harder to explain than one tree",
+    "randomforestregressor": "strong with no tuning, but harder to explain than one tree",
+    "gradientboostingclassifier": "often the most accurate, but slower to train",
+    "gradientboostingregressor": "often the most accurate, but slower to train",
+    "kneighborsclassifier": "no real training step, but slows down as data grows",
+    "kneighborsregressor": "no real training step, but slows down as data grows",
+    "gaussiannb": "extremely fast, but it assumes the columns are independent",
+    "svc": "good on smaller, clean data, but slow to train and hard to interpret",
+    "svr": "good on smaller, clean data, but slow to train and hard to interpret",
+}
+
+
+def _bakeoff_tradeoff(name: str) -> str:
+    """One honest line on what a model family costs you besides accuracy."""
+    return _BAKEOFF_TRADEOFF.get(name.lower(), "")
+
+
 def bakeoff(data: pd.DataFrame, target: str = None, explain: str = "guide",
-            missing: str = "fill", ignore=None):
+            missing: str = "fill", ignore=None, rank_by: str = "auto",
+            medals: bool = True, models: str = "default"):
     """Train several beginner-friendly models on your data and rank them best-first.
 
-    Names a winner and explains why it likely won, in plain English. The winning model
-    is returned ready to use, so:  champ = kami.bakeoff(df, target='price'); champ.predict(...)
-    ignore=['col1', 'col2'] leaves those columns out of every model.
+    Shows a full metric table (not just one number), names a winner, explains why it
+    likely won, and points out when the runner-up may be the smarter pick. The winning
+    model is returned ready to use:
+        champ = kami.bakeoff(df, target='price'); champ.predict(...)
 
-    Example:  champ = kami.bakeoff(df, target='price')
+    rank_by  which metric decides the winner. 'auto' (default) uses accuracy for
+             classification and R2 for regression - but switches to 'f1' by itself when
+             your categories are lopsided, because accuracy lies on imbalanced data.
+             Or name one: 'accuracy', 'precision', 'recall', 'f1', 'roc_auc',
+             'r2', 'mae', 'rmse'.
+    medals   True (default) prints a 1st/2nd/3rd podium above the table.
+    models   'default' for kami's shortlist, or a list of model names to race.
+    ignore   ['col1', 'col2'] leaves those columns out of every model.
+
+    Example:  champ = kami.bakeoff(df, target='churn', rank_by='f1')
     """
     _require_dataframe(data, "kami.bakeoff")
     if target is None:
@@ -4041,7 +4240,49 @@ def bakeoff(data: pd.DataFrame, target: str = None, explain: str = "guide",
     explain = _check_explain(explain)
 
     task = _detect_task(data[target], None)
-    candidates = _BAKEOFF_MODELS[task]
+
+    if models == "default" or models is None:
+        candidates = _BAKEOFF_MODELS[task]
+    elif isinstance(models, str):
+        candidates = [models]
+    else:
+        candidates = list(models)
+    unknown = [m for m in candidates if m not in _MODELS_BY_NAME[task]]
+    if unknown:
+        raise ValueError(
+            f"Kami doesn't know these {task} models: {unknown}\n"
+            f"       Available: {sorted(_MODELS_BY_NAME[task])}\n"
+            "   Run kami.models() to see them explained."
+        )
+
+    # ---- which metric decides the winner? ----
+    valid_metrics = (["accuracy", "precision", "recall", "f1", "roc_auc"]
+                     if task == "classification" else ["r2", "mae", "rmse"])
+    imbalance = None
+    if task == "classification":
+        imbalance = float(data[target].dropna().value_counts(normalize=True).max())
+
+    auto_note = None
+    if rank_by == "auto":
+        if task == "classification":
+            # lopsided classes: accuracy flatters a model that ignores the rare class
+            if imbalance is not None and imbalance >= 0.65:
+                rank_by = "f1"
+                auto_note = (
+                    f"Your most common answer covers {imbalance:.0%} of the rows, so accuracy "
+                    "would flatter a model that just predicts it every time. Ranking by F1 "
+                    "instead, which only rewards actually finding the rarer answers."
+                )
+            else:
+                rank_by = "accuracy"
+        else:
+            rank_by = "r2"
+    rank_by = str(rank_by).lower()
+    if rank_by not in valid_metrics:
+        raise ValueError(
+            f"rank_by='{rank_by}' isn't a {task} metric. Choose from: {valid_metrics}\n"
+            "   Or leave it as 'auto' and kami will pick a sensible one."
+        )
 
     _say(
         _wrap(
@@ -4052,12 +4293,19 @@ def bakeoff(data: pd.DataFrame, target: str = None, explain: str = "guide",
     )
     _say("", explain, 1)
 
+    if auto_note:
+        _say(_wrap(f"Kami: {auto_note}"), explain, 1)
+        _say("", explain, 1)
+
     results, failures = [], []
     for name in candidates:
         try:
             r = train(data, target=target, model=name, explain="silent",
                       missing=missing, ignore=ignore)
-            results.append((name, r.score, r))
+            mets = _extra_metrics(r)
+            # every model is timed and scored on the SAME split, so this is apples to apples
+            results.append({"name": name, "result": r, "metrics": mets,
+                            "rank_value": mets.get(rank_by)})
         except Exception:
             failures.append(name)
 
@@ -4067,34 +4315,83 @@ def bakeoff(data: pd.DataFrame, target: str = None, explain: str = "guide",
             "kami.audit(df, target='...') to look for problems first."
         )
 
-    results.sort(key=lambda t: t[1], reverse=True)
-    metric = "R2" if task == "regression" else "accuracy"
+    # models missing the ranking metric (e.g. no ROC AUC) sink to the bottom rather
+    # than crashing the sort or silently winning
+    lower_better = rank_by in _LOWER_IS_BETTER
+    worst = float("inf") if lower_better else float("-inf")
+    results.sort(key=lambda d: (d["rank_value"] if d["rank_value"] is not None else worst),
+                 reverse=not lower_better)
 
-    pairs = []
-    for i, (name, score, _) in enumerate(results, start=1):
-        val = f"{score:.3f}" if task == "regression" else f"{score:.1%}"
-        pairs.append((f"{i}. {name}", val))
-    _show_scorecard(pairs, "guide", title=f"MODEL BAKEOFF (higher {metric} is better)")
+    # ---- the podium ----
+    if medals and _LEVELS.get(explain, 1) >= 1:
+        podium = ["1st", "2nd", "3rd"]
+        _emit("")
+        for i, d in enumerate(results[:3]):
+            val = _fmt_metric(rank_by, d["rank_value"])
+            _emit(f"   {podium[i]}   {d['name']}")
+            _emit(f"         {rank_by} {val}")
+        _emit("")
 
-    winner_name, winner_score, winner_result = results[0]
-    win_val = f"{winner_score:.3f}" if task == "regression" else f"{winner_score:.1%}"
+    # ---- the full metric table ----
+    shown = [m for m in valid_metrics
+             if any(d["metrics"].get(m) is not None for d in results)]
+    headers = ["Model"] + [m.upper() if m in ("r2", "mae", "rmse", "f1", "roc_auc")
+                           else m.title() for m in shown]
+    rows = []
+    for i, d in enumerate(results, start=1):
+        row = [f"{i}. {d['name']}"]
+        row += [_fmt_metric(m, d["metrics"].get(m)) for m in shown]
+        rows.append(row)
+    direction = "lower" if lower_better else "higher"
+    _show_table(headers, rows,
+                f"MODEL BAKEOFF - ranked by {rank_by} ({direction} is better)",
+                explain)
+
+    # what each metric means, for anyone meeting them for the first time
+    if _LEVELS.get(explain, 1) >= 2:
+        _say("", explain, 2)
+        for m in shown:
+            _say(f"      {m:<10} {_METRIC_HELP.get(m, '')}", explain, 2)
+
+    winner = results[0]
+    winner_name, winner_result = winner["name"], winner["result"]
+    winner_score = winner_result.score
+    win_val = _fmt_metric(rank_by, winner["rank_value"])
     _say("", explain, 1)
-    _say(_wrap(f"Kami: Winner - {winner_name} ({metric} = {win_val})."), explain, 1)
+    _say(_wrap(f"Kami: Winner - {winner_name} ({rank_by} = {win_val})."), explain, 1)
     _say(_wrap(f"Why it likely won: {_bakeoff_why(winner_name)}", first="      ", indent="      "),
          explain, 1)
 
-    # honest caveat when even the winner has no real signal
+    # ---- runner-up advice: the best model isn't always the one to ship ----
+    if len(results) > 1:
+        runner = results[1]
+        w_val, r_val = winner["rank_value"], runner["rank_value"]
+        if w_val is not None and r_val is not None:
+            gap = abs(w_val - r_val)
+            close = gap <= (0.02 if rank_by not in _LOWER_IS_BETTER else abs(w_val) * 0.02)
+            tradeoff = _bakeoff_tradeoff(runner["name"])
+            if close and tradeoff:
+                _say("", explain, 1)
+                _say(_wrap(
+                    f"Worth a look: {runner['name']} came within a hair "
+                    f"({_fmt_metric(rank_by, r_val)}) and is {tradeoff}. When two models are "
+                    f"this close, the simpler or faster one is often the better choice.",
+                    first="      ", indent="      "), explain, 1)
+
+    # honest caveat when even the winner has no real signal.
+    # NOTE: this compares like with like - baseline is an accuracy, so the number
+    # quoted here is the winner's accuracy, not whatever rank_by happens to be.
     if task == "classification":
         baseline = float(data[target].dropna().value_counts(normalize=True).max())
         if winner_score <= baseline + 0.01:
             _say(_wrap(
-                f"Kami: HEADS UP - even the best model ({win_val}) barely beats just guessing "
-                f"the most common answer ({baseline:.0%}). None of these found a strong pattern; "
-                f"the useful signal may not be in your columns."), explain, 1)
+                f"Kami: HEADS UP - even the best model ({winner_score:.1%} accuracy) barely beats "
+                f"just guessing the most common answer ({baseline:.0%}). None of these found a "
+                f"strong pattern; the useful signal may not be in your columns."), explain, 1)
     elif winner_score <= 0:
         _say(_wrap(
-            f"Kami: HEADS UP - even the best model scored {win_val}, no better than guessing the "
-            f"average. None of these found real signal in your columns."), explain, 1)
+            f"Kami: HEADS UP - even the best model scored R2 {winner_score:.3f}, no better than "
+            f"guessing the average. None of these found real signal in your columns."), explain, 1)
 
     if failures:
         _say(_wrap(f"(Couldn't train: {failures} - skipped those.)", first="   ", indent="   "),
@@ -4105,6 +4402,9 @@ def bakeoff(data: pd.DataFrame, target: str = None, explain: str = "guide",
     _say(f"       champ = kami.bakeoff(df, target='{target}')", explain, 1)
     _say("       champ.predict(new_row)          # predict on new data", explain, 1)
     _say("       kami.plot_predictions(champ)    # or see how good it is", explain, 1)
+    if task == "classification":
+        _say("   Care more about catching the rare answer than overall accuracy?", explain, 1)
+        _say(f"       champ = kami.bakeoff(df, target='{target}', rank_by='recall')", explain, 1)
     _say(_wrap(
         "If you ran kami.bakeoff(...) without 'champ =' in front, the winner was shown but "
         "not saved - run it again with 'champ =' so you can use it. (Scores come from one "

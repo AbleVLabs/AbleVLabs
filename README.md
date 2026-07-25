@@ -38,7 +38,7 @@ kami.predict(result, new_houses)        # make predictions on new rows
 What's inside:
 - **Understand your data:** `look`, `report`, `audit`, and `recommend` size up a dataset and suggest what to predict.
 - **Clean it:** `clean` tidies the common messes and explains each fix as it makes it.
-- **Train and compare:** `train` builds one model, and `bakeoff` trains several and ranks them best first.
+- **Train and compare:** `train` builds one model, and `bakeoff` races several, ranks them with a full metric table (precision, recall, F1, ROC AUC — or R², MAE, RMSE), and names a winner. On lopsided data it ranks by F1 instead of accuracy on its own, and explains why.
 - **Trust it:** `feature_importance` and `plot_predictions` show what the model leaned on and how well it did.
 - **Use it:** `predict` scores new data, and `whatif` shows how a prediction shifts as you change one input.
 - **Charts in one line:** `bar`, `line`, `scatter`, `hist`, `pie`, `heatmap`, `quickplot`.
