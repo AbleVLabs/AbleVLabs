@@ -1,18 +1,43 @@
-# Personal scan results — never commit (they describe YOUR machine/network)
+# ============================================================
+#  PRIVACY — never commit these. They describe YOUR machine
+#  and network, and publishing them leaks your own attack
+#  surface (open ports, unpatched packages, devices, logins).
+# ============================================================
 my_posture.json
 python_audit.json
 network_devices.json
+known_devices.json
+harden_audit.json
+startup_audit.json
+login_audit.json
+connections_audit.json
+wifi_audit.json
+grade.json
 my_dashboard.html
+weekly_scan.log
 
 # Generated threat-feed data (regenerate anytime by running the tool)
 real_vulns.csv
 real_dashboard.html
 
+# Outputs of the legacy synthetic demo pipeline (run_all.py) — junk, not private
+raw_findings.csv
+findings_clean.csv
+scored_findings.csv
+metrics.json
+risk_prioritized.csv
+dashboard.html
+
 # Python
 __pycache__/
 *.pyc
+*.pyo
 .venv/
 venv/
+env/
+build/
+dist/
+*.spec
 
 # Editor / OS noise
 .vscode/
