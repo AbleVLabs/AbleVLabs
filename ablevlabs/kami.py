@@ -1275,6 +1275,7 @@ def info() -> None:
     _emit("   result = kami.train(df, target='X')     build a model (safe default picked)")
     _emit("   champ  = kami.bakeoff(df, target='X')   race many models, full metric table")
     _emit("       ...(df, target='X', rank_by='f1')    rank by what YOU care about")
+    _emit("   champ.bakeoff_table                     the whole race as plain rows")
     _emit("   kami.models()                           list every model you can choose")
     _emit("   (the options for kami.train are listed further down.)")
     _emit("")
@@ -4285,6 +4286,39 @@ def _bakeoff_tradeoff(name: str) -> str:
     return _BAKEOFF_TRADEOFF.get(name.lower(), "")
 
 
+# How readable a model is to a human, 1 (opaque) to 5 (you can read the rule
+# itself). This is a JUDGEMENT, not a measurement - there is no agreed metric
+# for interpretability. It is here because "can I explain this to my boss, or
+# to a regulator?" is a real constraint on which model you ship, and scoring it
+# lets that constraint sit in a table next to accuracy instead of living only
+# in your head. Disagree with a number? Override it; it's your call to make.
+_BAKEOFF_INTERPRETABILITY = {
+    "linearregression": 5,
+    "logisticregression": 5,
+    "ridge": 5,
+    "lasso": 5,
+    "decisiontreeclassifier": 4,
+    "decisiontreeregressor": 4,
+    "gaussiannb": 4,
+    "kneighborsclassifier": 3,
+    "kneighborsregressor": 3,
+    "randomforestclassifier": 2,
+    "randomforestregressor": 2,
+    "gradientboostingclassifier": 1,
+    "gradientboostingregressor": 1,
+    "histgradientboostingclassifier": 1,
+    "histgradientboostingregressor": 1,
+    "svc": 1,
+    "svr": 1,
+}
+
+
+def _bakeoff_interpretability(name: str) -> int:
+    """1-5 readability score for a model family. 3 (middling) if unknown, so an
+    unrecognised model is never silently flattered or punished."""
+    return _BAKEOFF_INTERPRETABILITY.get(name.lower(), 3)
+
+
 def bakeoff(data: pd.DataFrame, target: str = None, explain: str = "guide",
             missing: str = "fill", ignore=None, rank_by: str = "auto",
             medals: bool = True, models: str = "default"):
@@ -4303,6 +4337,12 @@ def bakeoff(data: pd.DataFrame, target: str = None, explain: str = "guide",
     medals   True (default) prints a 1st/2nd/3rd podium above the table.
     models   'default' for kami's shortlist, or a list of model names to race.
     ignore   ['col1', 'col2'] leaves those columns out of every model.
+
+    The winner also carries the whole race as plain rows on
+    champ.bakeoff_table - every model's metrics plus train_seconds and an
+    interpretability score (1-5). Useful when accuracy alone isn't what decides
+    which model you ship; pair it with lana.rank() to weigh those against each
+    other explicitly.
 
     Example:  champ = kami.bakeoff(df, target='churn', rank_by='f1')
     """
@@ -4387,12 +4427,17 @@ def bakeoff(data: pd.DataFrame, target: str = None, explain: str = "guide",
     results, failures = [], []
     for name in candidates:
         try:
+            # perf_counter, not time(): it's monotonic, so a clock adjustment
+            # mid-race can't produce a negative or absurd duration.
+            started = time.perf_counter()
             r = train(data, target=target, model=name, explain="silent",
                       missing=missing, ignore=ignore)
+            elapsed = time.perf_counter() - started
             mets = _extra_metrics(r)
             # every model is timed and scored on the SAME split, so this is apples to apples
             results.append({"name": name, "result": r, "metrics": mets,
-                            "rank_value": mets.get(rank_by)})
+                            "rank_value": mets.get(rank_by),
+                            "train_seconds": elapsed})
         except Exception:
             failures.append(name)
 
@@ -4497,4 +4542,39 @@ def bakeoff(data: pd.DataFrame, target: str = None, explain: str = "guide",
         "not saved - run it again with 'champ =' so you can use it. (Scores come from one "
         "split, so very close results aren't a firm tie-breaker.)",
         first="   ", indent="   "), explain, 1)
+
+    # ---- the race as plain data, for anyone who wants to decide differently ----
+    #
+    # rank_by collapses a many-sided decision into one number. That's the right
+    # default, but shipping a model is a trade-off: accuracy against training
+    # cost against whether you can explain it to anyone. This table hands the
+    # whole race back as plain flat dicts so you can weigh those against each
+    # other yourself - including with lana, which exists to do exactly that:
+    #
+    #     champ = kami.bakeoff(df, target="churn")
+    #     lana.show(lana.rank(champ.bakeoff_table,
+    #                         priority={"f1": 5, "train_seconds": 2,
+    #                                   "interpretability": 3},
+    #                         lower_better=["train_seconds"]))
+    #
+    # Deliberately plain data: no trained models are kept in here, so the table
+    # stays small, printable, and JSON-serialisable. Ordered best-first by
+    # whatever rank_by was, so row 0 is always the winner kami announced.
+    table = []
+    for d in results:
+        row = {"model": d["name"]}
+        row.update({m: d["metrics"].get(m) for m in shown})
+        row["train_seconds"] = round(d["train_seconds"], 4)
+        row["interpretability"] = _bakeoff_interpretability(d["name"])
+        table.append(row)
+    winner_result.bakeoff_table = table
+
+    if _LEVELS.get(explain, 1) >= 2:
+        _say("", explain, 2)
+        _say(_wrap(
+            "The whole race is on champ.bakeoff_table as plain rows (metrics, "
+            "train_seconds, interpretability) - useful when accuracy alone "
+            "isn't what decides which model you ship.",
+            first="   ", indent="   "), explain, 2)
+
     return winner_result

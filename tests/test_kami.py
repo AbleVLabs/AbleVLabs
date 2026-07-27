@@ -1352,6 +1352,126 @@ def test_bakeoff_explicit_model_list_is_never_swapped(capsys):
     assert "HistGradientBoosting" not in out
 
 
+# --- champ.bakeoff_table: the race as plain data -----------------------------
+
+
+def test_bakeoff_table_is_attached_to_the_winner():
+    champ = kami.bakeoff(_classification_df(), target="signed_up", explain="silent")
+    assert hasattr(champ, "bakeoff_table")
+    assert isinstance(champ.bakeoff_table, list)
+    assert len(champ.bakeoff_table) >= 2  # a race needs runners
+
+
+def test_bakeoff_table_rows_are_flat_plain_dicts():
+    """lana consumes plain records, so every value must be a scalar - no nested
+    dicts, and above all no trained model objects riding along."""
+    champ = kami.bakeoff(_classification_df(), target="signed_up", explain="silent")
+    for row in champ.bakeoff_table:
+        assert isinstance(row, dict)
+        for key, value in row.items():
+            assert isinstance(key, str)
+            assert value is None or isinstance(value, (str, int, float)), (
+                f"{key} holds a {type(value).__name__}, which lana can't rank"
+            )
+
+
+def test_bakeoff_table_has_model_time_and_interpretability():
+    champ = kami.bakeoff(_classification_df(), target="signed_up", explain="silent")
+    row = champ.bakeoff_table[0]
+    assert isinstance(row["model"], str)
+    assert row["train_seconds"] >= 0
+    assert 1 <= row["interpretability"] <= 5
+
+
+def test_bakeoff_table_is_ordered_best_first():
+    """Row 0 must be the winner kami announced, not just any model."""
+    df = _classification_df()
+    champ = kami.bakeoff(df, target="signed_up", rank_by="accuracy", explain="silent")
+    values = [r["accuracy"] for r in champ.bakeoff_table if r["accuracy"] is not None]
+    assert values == sorted(values, reverse=True)
+
+
+def test_bakeoff_table_orders_ascending_for_lower_is_better():
+    champ = kami.bakeoff(
+        _div_regression_signal(), target="price", rank_by="mae", explain="silent"
+    )
+    values = [r["mae"] for r in champ.bakeoff_table if r["mae"] is not None]
+    assert values == sorted(values)  # lower MAE is better, so ascending
+
+
+def test_bakeoff_table_covers_only_models_that_trained():
+    champ = kami.bakeoff(
+        _classification_df(),
+        target="signed_up",
+        models=["LogisticRegression", "RandomForestClassifier"],
+        explain="silent",
+    )
+    names = [r["model"] for r in champ.bakeoff_table]
+    assert sorted(names) == ["LogisticRegression", "RandomForestClassifier"]
+
+
+def test_interpretability_ranks_linear_above_boosting():
+    """The scores are judgements, but the ORDERING has to be defensible: a
+    linear model you can read off as coefficients must not score below a
+    gradient-boosted ensemble."""
+    assert kami._bakeoff_interpretability("LogisticRegression") > \
+        kami._bakeoff_interpretability("GradientBoostingClassifier")
+    assert kami._bakeoff_interpretability("DecisionTreeClassifier") > \
+        kami._bakeoff_interpretability("RandomForestClassifier")
+
+
+def test_interpretability_of_unknown_model_is_middling():
+    """An unrecognised model must be neither flattered nor punished."""
+    assert kami._bakeoff_interpretability("SomeModelKamiHasNeverHeardOf") == 3
+
+
+def test_bakeoff_table_feeds_lana_rank_end_to_end():
+    """The whole point: kami's race becomes a lana decision with no glue code."""
+    from ablevlabs import lana
+
+    champ = kami.bakeoff(_classification_df(), target="signed_up", explain="silent")
+    ranked = lana.rank(
+        champ.bakeoff_table,
+        priority={"accuracy": 5, "train_seconds": 2, "interpretability": 3},
+        lower_better=["train_seconds"],
+    )
+    assert ranked["winner"]
+    assert len(ranked["ranking"]) == len(champ.bakeoff_table)
+    # lana's _NAME_KEYS already covers "model", so every entry is labelled with
+    # its real model name rather than a generic "Item 1" - no aliases needed.
+    labels = {e["name"] for e in ranked["ranking"]}
+    assert labels == {r["model"] for r in champ.bakeoff_table}
+
+
+def test_lana_can_reach_a_different_verdict_than_rank_by():
+    """The reason this pairing earns its keep: weighting cost and readability
+    alongside accuracy is ALLOWED to pick a different model than raw accuracy
+    would. If it could never disagree, it would be decoration."""
+    from ablevlabs import lana
+
+    # a deliberately lopsided decision: readability matters most, accuracy least
+    rows = [
+        {"model": "LogisticRegression", "accuracy": 0.81, "train_seconds": 0.2,
+         "interpretability": 5},
+        {"model": "GradientBoosting", "accuracy": 0.84, "train_seconds": 9.0,
+         "interpretability": 1},
+    ]
+    by_accuracy = lana.rank(rows, priority={"accuracy": 5})
+    by_shipping = lana.rank(
+        rows,
+        priority={"accuracy": 1, "train_seconds": 4, "interpretability": 5},
+        lower_better=["train_seconds"],
+    )
+    assert by_accuracy["winner"] == "GradientBoosting"
+    assert by_shipping["winner"] == "LogisticRegression"
+
+
+def test_bakeoff_teacher_mode_mentions_the_table(capsys):
+    kami.bakeoff(_classification_df(), target="signed_up", explain="teacher")
+    flat = " ".join(capsys.readouterr().out.split())
+    assert "bakeoff_table" in flat
+
+
 # --- plain-English feature importance ---------------------------------------
 
 
