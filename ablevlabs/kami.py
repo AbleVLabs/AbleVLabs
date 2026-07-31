@@ -4074,6 +4074,14 @@ _METRIC_HELP = {
 # metrics where a SMALLER number is better (everything else: bigger is better)
 _LOWER_IS_BETTER = {"mae", "rmse"}
 
+# Metrics where a score of exactly 0 means "found nothing at all" rather than
+# "did badly". F1, precision and recall are all built from true positives, so
+# zero means there weren't any - the model never once identified the thing it
+# was asked to find. Accuracy is deliberately NOT in here: 0% accuracy is
+# pathological rather than the ordinary failure this guards against, and R2 = 0
+# ("no better than the mean") already has its own message further down.
+_ZERO_MEANS_NOTHING_FOUND = {"f1", "precision", "recall"}
+
 
 def _extra_metrics(result) -> dict:
     """Work out the fuller metric set for one trained result.
@@ -4489,31 +4497,88 @@ def bakeoff(data: pd.DataFrame, target: str = None, explain: str = "guide",
     winner_name, winner_result = winner["name"], winner["result"]
     winner_score = winner_result.score
     win_val = _fmt_metric(rank_by, winner["rank_value"])
-    _say("", explain, 1)
-    _say(_wrap(f"Kami: Winner - {winner_name} ({rank_by} = {win_val})."), explain, 1)
-    _say(_wrap(f"Why it likely won: {_bakeoff_why(winner_name)}", first="      ", indent="      "),
-         explain, 1)
 
-    # ---- runner-up advice: the best model isn't always the one to ship ----
-    if len(results) > 1:
-        runner = results[1]
-        w_val, r_val = winner["rank_value"], runner["rank_value"]
-        if w_val is not None and r_val is not None:
-            gap = abs(w_val - r_val)
-            close = gap <= (0.02 if rank_by not in _LOWER_IS_BETTER else abs(w_val) * 0.02)
-            tradeoff = _bakeoff_tradeoff(runner["name"])
-            if close and tradeoff:
-                _say("", explain, 1)
-                _say(_wrap(
-                    f"Worth a look: {runner['name']} came within a hair "
-                    f"({_fmt_metric(rank_by, r_val)}) and is {tradeoff}. When two models are "
-                    f"this close, the simpler or faster one is often the better choice.",
-                    first="      ", indent="      "), explain, 1)
+    # ---- did ANY model actually find the thing we asked for? ----
+    #
+    # On f1/precision/recall, a score of 0 is not "a bit weak" - it means not one
+    # true positive was found by the BEST model, so none of them did. Every model
+    # just answered with the common category every time. Results are sorted
+    # best-first, so testing the winner tests the whole field.
+    #
+    # This has to run BEFORE the winner announcement. Naming a "winner" here and
+    # explaining "why it likely won" would dress up a total miss as a result -
+    # which is precisely the self-deception this library exists to prevent. The
+    # accuracy-vs-baseline caveat further down cannot catch this: on lopsided
+    # data accuracy sits near the baseline and looks unremarkable while f1 is 0.
+    found_nothing = (
+        rank_by in _ZERO_MEANS_NOTHING_FOUND
+        and winner["rank_value"] is not None
+        and winner["rank_value"] <= 0
+    )
+
+    _say("", explain, 1)
+
+    if found_nothing:
+        rare = None
+        if task == "classification":
+            counts = data[target].dropna().value_counts(normalize=True)
+            if len(counts) > 1:
+                rare = counts.index[-1]
+        rare_txt = f" (the rare answer here is '{rare}')" if rare is not None else ""
+        _say(_wrap(
+            f"Kami: NO MODEL FOUND ANYTHING. Every model scored {rank_by} = "
+            f"{win_val}, and on this metric zero has a specific meaning: not one "
+            f"model correctly identified a single case of what you're predicting"
+            f"{rare_txt}. They all just answered with the common category every "
+            f"time. There is no winner here - this is not a close race."), explain, 1)
+        _say("", explain, 1)
+        _say(_wrap(
+            "Accuracy would look fine, which is exactly the trap: getting every "
+            "rare case wrong barely dents it when the rare case is uncommon.",
+            first="      ", indent="      "), explain, 1)
+        _say("", explain, 1)
+        _say("   Worth trying, roughly in this order:", explain, 1)
+        _say("      - Are the columns that would explain it actually in the data?", explain, 1)
+        _say("        This is the likeliest answer, and no model can fix it.", explain, 1)
+        _say("      - Collect more examples of the rare case if you can.", explain, 1)
+        _say("      - Tell the model the rare case matters:", explain, 1)
+        _say("            from sklearn.linear_model import LogisticRegression", explain, 1)
+        _say("            m = LogisticRegression(class_weight='balanced')", explain, 1)
+        _say(_wrap(
+            "The returned model is still here if you want to inspect it - but "
+            "don't ship it, and don't read the ranking above as meaningful.",
+            first="      ", indent="      "), explain, 1)
+    else:
+        _say(_wrap(f"Kami: Winner - {winner_name} ({rank_by} = {win_val})."), explain, 1)
+        _say(_wrap(f"Why it likely won: {_bakeoff_why(winner_name)}",
+                   first="      ", indent="      "), explain, 1)
+
+        # ---- runner-up advice: the best model isn't always the one to ship ----
+        # Skipped entirely when nothing was found: "came within a hair" is absurd
+        # when both models are sitting at zero.
+        if len(results) > 1:
+            runner = results[1]
+            w_val, r_val = winner["rank_value"], runner["rank_value"]
+            if w_val is not None and r_val is not None:
+                gap = abs(w_val - r_val)
+                close = gap <= (0.02 if rank_by not in _LOWER_IS_BETTER else abs(w_val) * 0.02)
+                tradeoff = _bakeoff_tradeoff(runner["name"])
+                if close and tradeoff:
+                    _say("", explain, 1)
+                    _say(_wrap(
+                        f"Worth a look: {runner['name']} came within a hair "
+                        f"({_fmt_metric(rank_by, r_val)}) and is {tradeoff}. When two models are "
+                        f"this close, the simpler or faster one is often the better choice.",
+                        first="      ", indent="      "), explain, 1)
 
     # honest caveat when even the winner has no real signal.
     # NOTE: this compares like with like - baseline is an accuracy, so the number
     # quoted here is the winner's accuracy, not whatever rank_by happens to be.
-    if task == "classification":
+    # Suppressed when found_nothing already fired: we've said something stronger,
+    # and following it with "barely beats guessing" would only soften it.
+    if found_nothing:
+        pass
+    elif task == "classification":
         baseline = float(data[target].dropna().value_counts(normalize=True).max())
         if winner_score <= baseline + 0.01:
             _say(_wrap(

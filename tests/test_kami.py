@@ -1352,6 +1352,104 @@ def test_bakeoff_explicit_model_list_is_never_swapped(capsys):
     assert "HistGradientBoosting" not in out
 
 
+# --- bakeoff must not congratulate itself for finding nothing ----------------
+
+
+def _needle_in_haystack_df():
+    """Lopsided classification with NO signal: the rare answer is assigned at
+    random, so no model can ever predict it. Every model will score f1 = 0 by
+    just answering 'no' every time - which is exactly the situation that fooled
+    us on real data, dressed up as 'Winner - LogisticRegression (f1 = 0.0%)'."""
+    rng = np.random.default_rng(7)
+    n = 400
+    return pd.DataFrame(
+        {
+            "feature_a": rng.normal(0, 1, n),
+            "feature_b": rng.normal(0, 1, n),
+            "feature_c": rng.integers(0, 5, n),
+            # ~8% rare, unrelated to every feature above
+            "won": np.where(rng.random(n) < 0.08, "Yes", "No"),
+        }
+    )
+
+
+def test_bakeoff_refuses_to_name_a_winner_when_nothing_was_found(capsys):
+    kami.bakeoff(_needle_in_haystack_df(), target="won", rank_by="f1", explain="guide")
+    flat = " ".join(capsys.readouterr().out.split())
+    assert "NO MODEL FOUND ANYTHING" in flat
+    assert "There is no winner here" in flat
+
+
+def test_bakeoff_does_not_explain_why_a_zero_scoring_model_won(capsys):
+    """The original bug: 'Why it likely won: it found a straight-line
+    relationship in your data' printed under an f1 of 0.0%."""
+    kami.bakeoff(_needle_in_haystack_df(), target="won", rank_by="f1", explain="guide")
+    flat = " ".join(capsys.readouterr().out.split())
+    assert "Why it likely won" not in flat
+    assert "Winner -" not in flat
+
+
+def test_bakeoff_suggests_class_weight_when_nothing_was_found(capsys):
+    """A dead end isn't useful without a way out of it."""
+    kami.bakeoff(_needle_in_haystack_df(), target="won", rank_by="f1", explain="guide")
+    flat = " ".join(capsys.readouterr().out.split())
+    assert "class_weight" in flat
+
+
+def test_bakeoff_names_the_rare_answer_when_nothing_was_found(capsys):
+    kami.bakeoff(_needle_in_haystack_df(), target="won", rank_by="f1", explain="guide")
+    flat = " ".join(capsys.readouterr().out.split())
+    assert "'Yes'" in flat  # the rare category, quoted back to the user
+
+
+def test_found_nothing_warning_replaces_the_weaker_baseline_caveat(capsys):
+    """Two warnings would muddle the message - the stronger one must win."""
+    kami.bakeoff(_needle_in_haystack_df(), target="won", rank_by="f1", explain="guide")
+    flat = " ".join(capsys.readouterr().out.split())
+    assert "NO MODEL FOUND ANYTHING" in flat
+    assert "barely beats" not in flat
+
+
+def test_bakeoff_still_returns_a_usable_model_when_nothing_was_found():
+    """Refusing to crown a winner must not break the return contract."""
+    champ = kami.bakeoff(
+        _needle_in_haystack_df(), target="won", rank_by="f1", explain="silent"
+    )
+    assert champ is not None
+    assert hasattr(champ, "bakeoff_table")
+    assert len(champ.bakeoff_table) >= 2
+
+
+def test_found_nothing_warning_respects_silent_mode(capsys):
+    kami.bakeoff(_needle_in_haystack_df(), target="won", rank_by="f1", explain="silent")
+    assert capsys.readouterr().out.strip() == ""
+
+
+def test_a_normal_race_still_names_a_winner(capsys):
+    """The guard must not fire on data that genuinely has signal - otherwise
+    we've traded one wrong answer for another."""
+    kami.bakeoff(_classification_df(), target="signed_up", explain="guide")
+    flat = " ".join(capsys.readouterr().out.split())
+    assert "Winner -" in flat
+    assert "NO MODEL FOUND ANYTHING" not in flat
+
+
+def test_zero_r2_keeps_its_own_regression_message(capsys):
+    """R2 = 0 means 'no better than the mean', not 'found nothing' - it has its
+    own wording and must not be hijacked by the new guard."""
+    rng = np.random.default_rng(3)
+    noise = pd.DataFrame(
+        {
+            "a": rng.normal(0, 1, 300),
+            "b": rng.normal(0, 1, 300),
+            "price": rng.normal(100, 10, 300),  # unrelated to a and b
+        }
+    )
+    kami.bakeoff(noise, target="price", rank_by="r2", explain="guide")
+    flat = " ".join(capsys.readouterr().out.split())
+    assert "NO MODEL FOUND ANYTHING" not in flat
+
+
 # --- champ.bakeoff_table: the race as plain data -----------------------------
 
 
