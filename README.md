@@ -11,14 +11,14 @@ Three independent tools ship in the package, each importable on its own:
 ```python
 from ablevlabs import kami   # machine learning for beginners
 from ablevlabs import lana   # compare and rank anything
-from ablevlabs import vita   # a reps-in-reserve training coach
+from ablevlabs import agoge  # a reps-in-reserve training coach
 ```
 
 | Reach for | when you want to |
 |---|---|
 | **kami** | go from a raw data file to a trained, explained model without getting lost in scikit-learn |
 | **lana** | decide which option wins, or rank a whole field, by the criteria that matter to you |
-| **vita** | know how many reps you have left, and plan your training sets around it |
+| **agoge** | know how many reps you have left, and plan your training sets around it |
 
 ---
 
@@ -97,26 +97,26 @@ One honest caveat: the weights are your judgement, not evidence. `lana` makes yo
 
 ---
 
-## vita: your reps-in-reserve training coach
+## agoge: your reps-in-reserve training coach
 
-`vita` (Vivanco Intelligent Training Assistant) answers the questions a lifter actually asks: how many reps do I have left, how many should I do, and what should today's sets look like? You calibrate a lift once from a couple of hard sets, and from then on `vita` estimates your reps in reserve on every set, tracks fatigue across the session, and prescribes what comes next. It runs on the Vivanco Proximity-to-Failure Model (VPFM).
+`agoge` — named for the Spartan training system, the most famous structured program in history — answers the questions a lifter actually asks: how many reps do I have left, how many should I do, and what should today's sets look like? You calibrate a lift once from a couple of hard sets, and from then on `agoge` estimates your reps in reserve on every set, tracks fatigue across the session, and prescribes what comes next. It runs on the Vivanco Proximity-to-Failure Model (VPFM).
 
 ```python
-from ablevlabs import vita
+from ablevlabs import agoge
 
-bench = vita.calibrate(weight1=315, reps1=5, weight2=275, reps2=9, name="Bench")
-w = vita.Workout(bench)
+bench = agoge.calibrate(weight1=315, reps1=5, weight2=275, reps2=9, name="Bench")
+w = agoge.Workout(bench)
 w.target_reps(weight=275, rir=2)                 # reps to leave 2 in reserve, right now
 w.log_set(weight=275, reps=8)                    # log a set; get a coaching readout back
 w.build_plan(weight=275, target_rir=2, sets=5)   # prescribe today's sets
 ```
 
 What's inside:
-- **Calibrate with confidence:** build a lift from your hard sets, and `vita` scores how much to trust it and flags any set that doesn't fit.
+- **Calibrate with confidence:** build a lift from your hard sets, and `agoge` scores how much to trust it and flags any set that doesn't fit.
 - **Coaching on every set:** reps in reserve and RPE, a plain-language label, and advice on what to do next.
 - **Three ways to plan:** hold a target RIR, hold fixed reps, or run a top set with back-offs.
-- **Fit it to you:** feed in your own logged sessions and `vita` fits the fatigue model to your data, validating against held-out sets.
-- **Learn it fast:** `vita.help()` explains the ideas, and `vita.info()` lists every function in plain English.
+- **Fit it to you:** feed in your own logged sessions and `agoge` fits the fatigue model to your data, validating against held-out sets.
+- **Learn it fast:** `agoge.help()` explains the ideas, and `agoge.info()` lists every function in plain English.
 
 ---
 

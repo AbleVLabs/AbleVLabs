@@ -1,5 +1,5 @@
 """
-vita.coaching — the presentation layer
+agoge.coaching — the presentation layer
 
 Turns model numbers into something a lifter can read and act on:
 
@@ -9,7 +9,7 @@ Turns model numbers into something a lifter can read and act on:
   * formatting helpers for the printed report blocks
 
 This module is pure presentation. It holds no fatigue math (that lives in
-vita.core) and no side effects beyond building strings.
+agoge.core) and no side effects beyond building strings.
 """
 
 from __future__ import annotations
@@ -158,7 +158,7 @@ def _rule(width: int = 42) -> str:
 # --------------------------------------------------------------------------
 # output modes — how result objects display themselves
 # --------------------------------------------------------------------------
-# Controls what you see when a VITA result is echoed on its own (in a REPL or
+# Controls what you see when a AGOGE result is echoed on its own (in a REPL or
 # notebook). print(obj) always shows the full summary, regardless of mode.
 #
 #   quiet      one concise line

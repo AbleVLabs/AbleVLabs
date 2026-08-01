@@ -1,5 +1,5 @@
 """
-vita.fitting — calibrating the fatigue model to your data
+agoge.fitting — calibrating the fatigue model to your data
 
 The VPFM fatigue parameters (k, gamma, t_rec) ship as honest placeholders. This
 module fits them to your own logged sets and checks the fit by held-out
@@ -15,10 +15,10 @@ gamma (how sharply effort bites), and t_rec (recovery during rest). We fit the
 parameters the data can actually identify, then validate: does the fitted model
 predict held-out sessions better than the generic defaults?
 
-    fit = vita.fit_fatigue(bench, sessions)
+    fit = agoge.fit_fatigue(bench, sessions)
     fit.validated          # did it beat the defaults on held-out data?
     fit.params             # the fitted Params
-    w = vita.Workout(bench, params=fit.params)   # train on YOUR fatigue model
+    w = agoge.Workout(bench, params=fit.params)   # train on YOUR fatigue model
 
 Identifiability is respected, not assumed:
   • k       fitted whenever there's data
@@ -26,7 +26,7 @@ Identifiability is respected, not assumed:
   • gamma   fitted only when you ask (fit_gamma=True) AND effort varies, since it
             needs sets across a wide range of proximity-to-failure
 
-All fatigue math still lives in vita.core — the fitter reuses the engine for
+All fatigue math still lives in agoge.core — the fitter reuses the engine for
 every forward step.
 """
 

@@ -1,13 +1,13 @@
 """
-vita.core — the VPFM engine
+agoge.core — the VPFM engine
 
 The Vivanco Proximity-to-Failure Model: the math that turns a calibrated lift
 into per-set estimates of fresh capacity, fatigue, proximity to failure (RIR),
-and recovery. This module is the publishable scientific core of VITA. It depends
+and recovery. This module is the publishable scientific core of AGOGE. It depends
 on nothing but the standard library (numpy is imported lazily, only inside
 ``rir_interval``).
 
-Everything else in VITA — calibration, workouts, predictions, planning,
+Everything else in AGOGE — calibration, workouts, predictions, planning,
 coaching output — is a layer on top of this. All fatigue / RIR / capacity /
 recovery mathematics lives here and nowhere else.
 """

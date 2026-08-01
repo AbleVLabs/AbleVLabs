@@ -2,7 +2,7 @@
 
 from . import lana
 from . import kami
-from . import vita
+from . import agoge
 
-__all__ = ["lana", "kami", "vita"]
+__all__ = ["lana", "kami", "agoge"]
 __version__ = "0.6.2"

@@ -1,20 +1,20 @@
 """
-vita.calibration — turning all-out sets into a calibrated lift
+agoge.calibration — turning all-out sets into a calibrated lift
 
 A ``Lift`` is a movement with a fitted (or fixed) load-rep curve. Two ways in:
 
     # quick: two all-out sets
-    bench = vita.calibrate(weight1=315, reps1=5, weight2=275, reps2=9, name="Bench")
+    bench = agoge.calibrate(weight1=315, reps1=5, weight2=275, reps2=9, name="Bench")
 
     # builder: any number of sets, with a confidence read and outlier flags
-    c = vita.Calibration(name="Bench")
+    c = agoge.Calibration(name="Bench")
     c.add_set(315, 5); c.add_set(275, 9); c.add_set(225, 14)
     bench = c.fit()
     bench.quality        # 0..1: how well-identified the curve is
     bench.confidence     # "high" / "medium" / "low"
     bench.report         # the full assessment
 
-The curve-fitting math lives in vita.core (LoadRepCurve). This module adds the
+The curve-fitting math lives in agoge.core (LoadRepCurve). This module adds the
 intelligence around it: a confidence score, outlier detection, and graceful
 handling of imperfect data.
 """
@@ -208,7 +208,7 @@ class Calibration:
     """Collect all-out sets, then fit a lift with a confidence read.
 
     add_set returns self, so calls can be chained:
-        lift = vita.Calibration("Bench").add_set(315, 5).add_set(275, 9).fit()
+        lift = agoge.Calibration("Bench").add_set(315, 5).add_set(275, 9).fit()
     """
 
     def __init__(self, name: str = "Lift"):
@@ -299,8 +299,8 @@ def calibrate(
     """Calibrate a weighted movement from two all-out sets.
 
     Two clear ways to call it:
-        vita.calibrate(weight1=315, reps1=5, weight2=275, reps2=9, name="Bench")
-        vita.calibrate((315, 5), (275, 9), name="Bench")
+        agoge.calibrate(weight1=315, reps1=5, weight2=275, reps2=9, name="Bench")
+        agoge.calibrate((315, 5), (275, 9), name="Bench")
 
     Inconsistent data (the heavier set allowing more reps) raises. The returned
     Lift carries a .report / .quality / .confidence read on the calibration.

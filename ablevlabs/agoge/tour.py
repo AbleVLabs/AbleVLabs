@@ -1,15 +1,15 @@
 """
-vita.tour — a guided, hands-on first run.
+agoge.tour — a guided, hands-on first run.
 
-vita.tour() walks you through the whole workflow one step at a time. It
+agoge.tour() walks you through the whole workflow one step at a time. It
 explains each function and its arguments in plain English, shows the exact
 command before running it, runs the real code on a lift (yours, if you give
 it numbers), shows the real output, and pauses before moving on.
 
 It is the guided companion to the other two helpers:
-    vita.help()   the ideas
-    vita.info()   the reference
-    vita.tour()   the guided first run
+    agoge.help()   the ideas
+    agoge.info()   the reference
+    agoge.tour()   the guided first run
 """
 
 from __future__ import annotations
@@ -31,10 +31,10 @@ def _indent(text: str, n: int = 2) -> str:
 
 
 def tour(interactive: bool = True) -> None:
-    """Take a guided first run through vita, one step at a time.
+    """Take a guided first run through agoge, one step at a time.
 
-    vita.tour()                    a guided walkthrough (asks for your own lift)
-    vita.tour(interactive=False)   the same walkthrough on a sample lift, no prompts
+    agoge.tour()                    a guided walkthrough (asks for your own lift)
+    agoge.tour(interactive=False)   the same walkthrough on a sample lift, no prompts
     """
     from . import calibrate, Workout  # lazy: package is fully loaded by call time
 
@@ -57,7 +57,7 @@ def tour(interactive: bool = True) -> None:
             return True
         r = ask("\n  Press Enter to keep going (or type q to stop): ")
         if r is not None and r.strip().lower() in {"q", "quit", "exit", "stop"}:
-            print("\n  Stopped here. Run vita.tour() any time to start over.\n")
+            print("\n  Stopped here. Run agoge.tour() any time to start over.\n")
             return False
         return True
 
@@ -79,10 +79,10 @@ def tour(interactive: bool = True) -> None:
         return r.strip()
 
     # -- intro ---------------------------------------------------------------
-    _banner("Welcome to vita")
+    _banner("Welcome to agoge")
     print(
         "\n"
-        "  vita is a training coach, and the whole idea is small:\n\n"
+        "  agoge is a training coach, and the whole idea is small:\n\n"
         "    1. Teach it ONE of your lifts, one time.   ->  you get a Lift\n"
         "    2. Start a training day.                    ->  you get a Workout\n"
         "    3. Ask the Workout questions, and log sets to it.\n\n"
@@ -100,10 +100,10 @@ def tour(interactive: bool = True) -> None:
         return
 
     # -- step 1: calibrate ---------------------------------------------------
-    _banner("Step 1 of 5:  teach vita a lift   ->   vita.calibrate(...)")
+    _banner("Step 1 of 5:  teach agoge a lift   ->   agoge.calibrate(...)")
     print(
         "\n"
-        "  Give vita two HARD sets of one exercise, at two different weights.\n"
+        "  Give agoge two HARD sets of one exercise, at two different weights.\n"
         "  From those it works out your whole strength curve. It takes four\n"
         "  numbers and a name:\n\n"
         "     weight1, reps1   your first hard set   (e.g. 5 reps at 315)\n"
@@ -116,7 +116,7 @@ def tour(interactive: bool = True) -> None:
     w2 = num("    Second set, weight [275]: ", 275)
     r2 = num("    Second set, reps   [9]: ", 9)
 
-    line = f'lift = vita.calibrate(weight1={w1}, reps1={r1}, weight2={w2}, reps2={r2}, name="{name}")'
+    line = f'lift = agoge.calibrate(weight1={w1}, reps1={r1}, weight2={w2}, reps2={r2}, name="{name}")'
     print(f"\n  The command:\n    >>> {line}\n")
     lift = calibrate(weight1=w1, reps1=r1, weight2=w2, reps2=r2, name=name)
     print("  What it gives back:")
@@ -131,13 +131,13 @@ def tour(interactive: bool = True) -> None:
         return
 
     # -- step 2: workout -----------------------------------------------------
-    _banner("Step 2 of 5:  start a training day   ->   vita.Workout(lift)")
+    _banner("Step 2 of 5:  start a training day   ->   agoge.Workout(lift)")
     print(
         "\n"
-        "  vita.Workout(lift) starts a session. You hand it the Lift you just\n"
+        "  agoge.Workout(lift) starts a session. You hand it the Lift you just\n"
         "  made. (You can also pass rest= in seconds; it defaults to 180.)\n\n"
         "  The command:\n"
-        "    >>> w = vita.Workout(lift)\n"
+        "    >>> w = agoge.Workout(lift)\n"
     )
     w = Workout(lift)
     print("  Done. 'w' is your Workout. Every question from here is a method on w:")
@@ -223,17 +223,17 @@ def tour(interactive: bool = True) -> None:
     print(
         "\n"
         "  You just ran the entire workflow:\n\n"
-        "    lift = vita.calibrate(...)       teach a lift (once per exercise)\n"
-        "    w    = vita.Workout(lift)        start a training day\n"
+        "    lift = agoge.calibrate(...)       teach a lift (once per exercise)\n"
+        "    w    = agoge.Workout(lift)        start a training day\n"
         "    w.predict_set(weight, reps)      how hard is this set?\n"
         "    w.target_reps(weight, rir)       how many reps for a target RIR?\n"
         "    w.log_set(weight, reps)          record a set (updates fatigue)\n"
         "    w.build_plan(weight, ...)        plan your sets (weights=[...] for a ramp)\n\n"
         "  Want the details of any one command, like every argument it takes?\n"
-        '     vita.info("calibrate")      zoom in on one function\n'
-        '     vita.help("planning")       learn a concept\n\n'
+        '     agoge.info("calibrate")      zoom in on one function\n'
+        '     agoge.help("planning")       learn a concept\n\n'
         "  For pull-ups, dips, and other bodyweight moves there's also\n"
-        "  vita.calibrate_bodyweight(max_reps, name=...).\n\n"
-        "  Now try it with your own next lift. Run vita.tour() again any time."
+        "  agoge.calibrate_bodyweight(max_reps, name=...).\n\n"
+        "  Now try it with your own next lift. Run agoge.tour() again any time."
     )
     print()

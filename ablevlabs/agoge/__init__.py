@@ -1,16 +1,16 @@
 """
-VITA — Vivanco Intelligent Training Assistant
+AGOGE — Vivanco Intelligent Training Assistant
 
-A coaching library for resistance training. You calibrate a lift once, then VITA
+A coaching library for resistance training. You calibrate a lift once, then AGOGE
 estimates your reps in reserve on every set, tracks fatigue across the session,
 and prescribes your next sets.
 
-  VITA is the software.  The Vivanco Proximity-to-Failure Model (VPFM) is the
-  math engine inside it -- it lives in ``vita.core``.
+  AGOGE is the software.  The Vivanco Proximity-to-Failure Model (VPFM) is the
+  math engine inside it -- it lives in ``agoge.core``.
 
 Start here (the coaching layer):
-  bench = vita.calibrate(weight1=315, reps1=5, weight2=275, reps2=9, name="Bench Press")
-  workout = vita.Workout(bench)
+  bench = agoge.calibrate(weight1=315, reps1=5, weight2=275, reps2=9, name="Bench Press")
+  workout = agoge.Workout(bench)
   workout.predict_set(weight=295, reps=5)     # what will this cost?
   workout.target_reps(weight=275, rir=2)      # how many reps for 2 in reserve?
   workout.log_set(weight=275, reps=7)         # log it; get a readout back
@@ -22,10 +22,10 @@ math (LoadRepCurve, total_load, rir_interval, Params) is exposed for power users
 but most lifters never need it.
 
 Package layout:
-  vita.core         the VPFM engine (LoadRepCurve, Params, Session, rir_interval, ...)
-  vita.calibration  Lift + calibrate() / calibrate_bodyweight()
-  vita.workout      Workout + the result objects
-  vita.coaching     presentation: status, formatting, (soon) recommendations
+  agoge.core         the VPFM engine (LoadRepCurve, Params, Session, rir_interval, ...)
+  agoge.calibration  Lift + calibrate() / calibrate_bodyweight()
+  agoge.workout      Workout + the result objects
+  agoge.coaching     presentation: status, formatting, (soon) recommendations
 
 Dependencies: standard library; numpy only for rir_interval; pandas only for
 Plan.to_frame().

@@ -1,5 +1,5 @@
 """
-vita.workout — the live training session
+agoge.workout — the live training session
 
 A ``Workout`` wraps a calibrated ``Lift`` and a VPFM ``Session``. It is the main
 coaching surface: predict what a set will cost, ask how many reps to do for a
@@ -8,7 +8,7 @@ end-of-session summary.
 
 The result objects (``Prediction``, ``LoggedSet``, ``Plan``, ``WorkoutSummary``)
 are coaching readouts, not bare floats. How they display on their own is governed
-by the output mode (vita.set_output): in the default ``summary`` mode, echoing a
+by the output mode (agoge.set_output): in the default ``summary`` mode, echoing a
 result in a REPL or notebook shows its coaching block, so log_set() gives you
 immediate feedback with no print() needed. print(obj) always shows the summary.
 """
@@ -388,8 +388,8 @@ class Workout:
                          at a load reduced by backoff_pct, each also to target_rir
 
         A weight per set (a ramp) -- pass weights=[...]:
-          weights=[135, 185, 225, 275]                  vita fills reps to target_rir
-          weights=[135, 185, 225, 275], reps=[8,6,4,3]  you set the reps; vita reads
+          weights=[135, 185, 225, 275]                  agoge fills reps to target_rir
+          weights=[135, 185, 225, 275], reps=[8,6,4,3]  you set the reps; agoge reads
                                                          the effort of each set
 
         The fatigue simulation runs on real-valued reps and rounds only for the
