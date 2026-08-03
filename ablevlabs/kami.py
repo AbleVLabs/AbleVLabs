@@ -36,7 +36,8 @@ from sklearn.ensemble import (
     HistGradientBoostingClassifier,
     HistGradientBoostingRegressor,
 )
-from sklearn.linear_model import LogisticRegression, LinearRegression, Ridge, Lasso
+from sklearn.linear_model import (LogisticRegression, LinearRegression,
+                                  Ridge, Lasso, RidgeCV, LassoCV)
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 from sklearn.neighbors import KNeighborsClassifier, KNeighborsRegressor
 from sklearn.svm import SVC, SVR
@@ -854,8 +855,18 @@ _MODEL_GROUPS = {
 _MODELS_BY_NAME = {
     "regression": {
         "LinearRegression": LinearRegression,
-        "Ridge": Ridge,
-        "Lasso": Lasso,
+        # RidgeCV/LassoCV, not Ridge/Lasso. Both have a penalty strength
+        # (alpha) that has to be chosen, and sklearn's default of 1.0 is a
+        # placeholder, not a recommendation - on a benchmark where the answer
+        # was literally a straight line, a default-alpha Lasso scored 0.799
+        # while LinearRegression scored 0.998. The penalty was eating the
+        # real signal.
+        #
+        # The CV variants pick alpha by cross-validating on the training data,
+        # which is what a data scientist does by hand. Users still ask for
+        # "Ridge" and "Lasso"; _model_label reports them under those names.
+        "Ridge": RidgeCV,
+        "Lasso": LassoCV,
         "KNeighborsRegressor": KNeighborsRegressor,
         "SVR": SVR,
         "DecisionTreeRegressor": DecisionTreeRegressor,
@@ -884,9 +895,22 @@ _RECOMMENDED = {
 
 # a few models need non-default settings to behave well for beginners
 _MODEL_KWARGS = {
-    "MLPRegressor": {"max_iter": 1000},
-    "MLPClassifier": {"max_iter": 1000},
+    # 1000 wasn't enough - the benchmark threw ConvergenceWarning on three
+    # separate datasets. An unconverged model is reporting a score for a fit
+    # it never finished.
+    "MLPRegressor": {"max_iter": 3000},
+    "MLPClassifier": {"max_iter": 3000},
     "LogisticRegression": {"max_iter": 1000},
+    # sklearn's RidgeCV default only tries (0.1, 1.0, 10.0) - three values,
+    # spanning two orders of magnitude. Far too narrow to find the right
+    # penalty for arbitrary data.
+    "RidgeCV": {"alphas": np.logspace(-3, 3, 25)},
+    # LassoCV builds its own alpha path from the data, which is the right
+    # behaviour, and 100 candidates is already its default - passing
+    # n_alphas explicitly only earned a deprecation warning (sklearn 1.7
+    # folded it into `alphas`). It just needs room to converge on
+    # correlated columns.
+    "LassoCV": {"max_iter": 5000},
 }
 
 
@@ -916,10 +940,30 @@ _SCALE_DISTANCE = {"KNeighborsRegressor", "KNeighborsClassifier", "SVR", "SVC",
 # Standardising first puts every column on the same footing so the penalty
 # reflects predictive value rather than choice of measurement unit. This is
 # not a preference; sklearn's own user guide says to do it.
-_SCALE_PENALISED = {"Ridge", "Lasso", "ElasticNet", "LogisticRegression",
+# NOTE the CV variants are listed too. _maybe_scale matches on the class's
+# real name, so swapping Ridge -> RidgeCV silently dropped it out of this set
+# and turned the scaling off - the models still scored well, because tuning
+# alpha partly compensates, but the coefficients were back in raw units and
+# feature_importance rightly refused to rank them. Caught by the unit tests,
+# not by the benchmark: the scores looked fine while the model was wrong.
+_SCALE_PENALISED = {"Ridge", "Lasso", "RidgeCV", "LassoCV", "ElasticNet",
+                    "ElasticNetCV", "LogisticRegression", "LogisticRegressionCV",
                     "SGDRegressor", "SGDClassifier"}
 
 _SCALE_MODELS = _SCALE_DISTANCE | _SCALE_PENALISED
+
+# Models whose defaults assume the ANSWER is a small number.
+#
+# SVR's epsilon=0.1 means "errors under 0.1 don't count" - meaningless
+# against a house price near 600,000. MLP's output layer can't reach that
+# range at all. On a benchmark where every other model scored 0.98, these two
+# scored -0.008 and -29.0, and kami reported that as their performance.
+#
+# It isn't. It's a units problem, and reporting it as a bad score teaches the
+# beginner that SVR is a bad model rather than that it needs setting up.
+# TransformedTargetRegressor scales y for fitting and converts the
+# predictions back, so what comes out is still in the user's units.
+_SCALE_TARGET = {"SVR", "MLPRegressor"}
 
 _SCALE_REASON = {
     "distance": ("compares rows by distance, so otherwise a column with bigger "
@@ -949,30 +993,74 @@ def _maybe_scale(estimator, explain, announce=True):
     leak the test set's mean and standard deviation into training.
     """
     name = type(estimator).__name__
-    if name not in _SCALE_MODELS:
+    if name not in _SCALE_MODELS and name not in _SCALE_TARGET:
         return estimator
 
     from sklearn.preprocessing import StandardScaler
     from sklearn.pipeline import Pipeline
 
-    why = _SCALE_REASON["distance" if name in _SCALE_DISTANCE else "penalised"]
-    if announce:
-        _say(_wrap(
-            f"Kami: Scaling your number columns to a common range first - "
-            f"{name} {why}.",
-            first="", indent="      "), explain, 1)
-    return Pipeline([("scale", StandardScaler()), ("model", estimator)])
+    built = estimator
+    if name in _SCALE_MODELS:
+        why = _SCALE_REASON["distance" if name in _SCALE_DISTANCE
+                            else "penalised"]
+        if announce:
+            _say(_wrap(
+                f"Kami: Scaling your number columns to a common range first - "
+                f"{name} {why}.",
+                first="", indent="      "), explain, 1)
+        built = Pipeline([("scale", StandardScaler()), ("model", estimator)])
+
+    if name in _SCALE_TARGET:
+        from sklearn.compose import TransformedTargetRegressor
+        if announce:
+            _say(_wrap(
+                f"Kami: Also scaling the ANSWER column while I train - {name} "
+                f"has built-in settings tuned for numbers near 1, so a target "
+                f"measured in hundreds of thousands would defeat it before it "
+                f"started. I convert the predictions back afterwards, so the "
+                f"numbers you get out are in your original units.",
+                first="", indent="      "), explain, 1)
+            _say(_wrap(
+                "Without this the model scores terribly and it looks like a "
+                "bad choice of model. It isn't - it's a units problem, and "
+                "that's a much more useful thing to know.",
+                first="    ", indent="    "), explain, 2)
+        built = TransformedTargetRegressor(regressor=built,
+                                           transformer=StandardScaler())
+    return built
+
+
+def _unwrap_estimator(model):
+    """Peel the wrappers off and return (estimator, was_feature_scaled).
+
+    A model can end up inside two layers: a Pipeline that scales the feature
+    columns, and a TransformedTargetRegressor that scales the answer. Both
+    hide .coef_ and .feature_importances_, so anything that wants the real
+    estimator has to unwrap - and doing that by hand in several places is how
+    the layers get out of sync.
+    """
+    scaled = False
+    try:
+        from sklearn.compose import TransformedTargetRegressor
+        from sklearn.pipeline import Pipeline
+        # fitted TTRs expose regressor_; unfitted ones only regressor
+        if isinstance(model, TransformedTargetRegressor):
+            model = getattr(model, "regressor_", None) or model.regressor
+        if isinstance(model, Pipeline):
+            scaled = "scale" in model.named_steps
+            model = model.named_steps.get("model", model)
+    except Exception:                                        # noqa: BLE001
+        pass
+    return model, scaled
 
 
 def _model_label(model) -> str:
-    """Friendly model name, seeing through a scaling Pipeline to the real estimator."""
-    try:
-        from sklearn.pipeline import Pipeline
-        if isinstance(model, Pipeline):
-            return type(model.named_steps["model"]).__name__
-    except Exception:
-        pass
-    return type(model).__name__
+    """Friendly model name, seeing through any scaling wrappers."""
+    estimator, _ = _unwrap_estimator(model)
+    name = type(estimator).__name__
+    # RidgeCV/LassoCV are implementation details of "Ridge"/"Lasso" - kami
+    # tunes the penalty for you, but you asked for Lasso and should see Lasso.
+    return {"RidgeCV": "Ridge", "LassoCV": "Lasso"}.get(name, name)
 
 
 def _resolve_model(model, task, random_state, explain, target, missing,
@@ -3493,15 +3581,7 @@ def feature_importance(result, top: int = 15, save: str = None, chart: bool = Tr
     # See through a scaling Pipeline to the estimator that actually holds the
     # coefficients. Ridge, Lasso and LogisticRegression are wrapped now, and a
     # Pipeline has no .coef_ of its own.
-    model = result.raw
-    was_scaled = False
-    try:
-        from sklearn.pipeline import Pipeline
-        if isinstance(model, Pipeline):
-            was_scaled = "scale" in model.named_steps
-            model = model.named_steps["model"]
-    except Exception:
-        pass
+    model, was_scaled = _unwrap_estimator(result.raw)
 
     names = list(result.feature_columns)
     signed = None

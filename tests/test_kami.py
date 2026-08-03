@@ -1643,6 +1643,74 @@ def test_the_refusal_tells_you_what_to_do_instead():
     assert "RandomForestRegressor" in message
 
 
+# --- reproducibility -------------------------------------------------------
+#
+# Every model must give the same answer twice from the same seed. Six of them
+# take no random_state at all (LinearRegression, RidgeCV, KNeighbors*, SVR,
+# GaussianNB) because they have no randomness to seed - passing one would
+# raise TypeError. What matters isn't whether the parameter exists, it's
+# whether the RESULT is repeatable, so that's what these check.
+
+
+_ALL_REGRESSION = [
+    "LinearRegression", "Ridge", "Lasso", "KNeighborsRegressor", "SVR",
+    "DecisionTreeRegressor", "RandomForestRegressor",
+    "GradientBoostingRegressor", "HistGradientBoostingRegressor",
+    "MLPRegressor",
+]
+_ALL_CLASSIFICATION = [
+    "LogisticRegression", "GaussianNB", "KNeighborsClassifier", "SVC",
+    "DecisionTreeClassifier", "RandomForestClassifier",
+    "GradientBoostingClassifier", "HistGradientBoostingClassifier",
+    "MLPClassifier",
+]
+
+
+@pytest.mark.parametrize("model", _ALL_REGRESSION)
+def test_every_regression_model_repeats_exactly(model):
+    df = _div_regression_signal()
+    a = kami.train(df, target="price", model=model, explain="silent",
+                   random_state=42)
+    b = kami.train(df, target="price", model=model, explain="silent",
+                   random_state=42)
+    assert a.score == b.score, f"{model} is not reproducible"
+
+
+@pytest.mark.parametrize("model", _ALL_CLASSIFICATION)
+def test_every_classification_model_repeats_exactly(model):
+    df = _classification_df()
+    a = kami.train(df, target="signed_up", model=model, explain="silent",
+                   random_state=42)
+    b = kami.train(df, target="signed_up", model=model, explain="silent",
+                   random_state=42)
+    assert a.score == b.score, f"{model} is not reproducible"
+
+
+def test_every_model_accepts_a_random_state_without_erroring():
+    """The parameter must be safe to pass for ALL of them, whether or not the
+    underlying estimator has one. kami decides where it applies."""
+    for model in _ALL_REGRESSION:
+        kami.train(_div_regression_signal(), target="price", model=model,
+                   explain="silent", random_state=7)
+
+
+def test_the_seed_actually_reaches_the_model():
+    """A seed that changes nothing is worse than no seed - it looks like
+    control you don't have. A stochastic model must move when it changes."""
+    df = _div_regression_signal()
+    a = kami.train(df, target="price", model="RandomForestRegressor",
+                   explain="silent", random_state=1)
+    b = kami.train(df, target="price", model="RandomForestRegressor",
+                   explain="silent", random_state=999)
+    assert a.score != b.score
+
+
+def test_the_result_records_the_seed_it_used():
+    r = kami.train(_div_regression_signal(), target="price",
+                   explain="silent", random_state=123)
+    assert r.random_state == 123
+
+
 # --- the audit -> clean -> train workflow ----------------------------------
 
 
