@@ -1468,9 +1468,9 @@ def test_bakeoff_table_rows_are_flat_plain_dicts():
         assert isinstance(row, dict)
         for key, value in row.items():
             assert isinstance(key, str)
-            assert value is None or isinstance(value, (str, int, float)), (
-                f"{key} holds a {type(value).__name__}, which lana can't rank"
-            )
+            assert value is None or isinstance(
+                value, (str, int, float)
+            ), f"{key} holds a {type(value).__name__}, which lana can't rank"
 
 
 def test_bakeoff_table_has_model_time_and_interpretability():
@@ -1512,10 +1512,12 @@ def test_interpretability_ranks_linear_above_boosting():
     """The scores are judgements, but the ORDERING has to be defensible: a
     linear model you can read off as coefficients must not score below a
     gradient-boosted ensemble."""
-    assert kami._bakeoff_interpretability("LogisticRegression") > \
-        kami._bakeoff_interpretability("GradientBoostingClassifier")
-    assert kami._bakeoff_interpretability("DecisionTreeClassifier") > \
-        kami._bakeoff_interpretability("RandomForestClassifier")
+    assert kami._bakeoff_interpretability(
+        "LogisticRegression"
+    ) > kami._bakeoff_interpretability("GradientBoostingClassifier")
+    assert kami._bakeoff_interpretability(
+        "DecisionTreeClassifier"
+    ) > kami._bakeoff_interpretability("RandomForestClassifier")
 
 
 def test_interpretability_of_unknown_model_is_middling():
@@ -1549,10 +1551,18 @@ def test_lana_can_reach_a_different_verdict_than_rank_by():
 
     # a deliberately lopsided decision: readability matters most, accuracy least
     rows = [
-        {"model": "LogisticRegression", "accuracy": 0.81, "train_seconds": 0.2,
-         "interpretability": 5},
-        {"model": "GradientBoosting", "accuracy": 0.84, "train_seconds": 9.0,
-         "interpretability": 1},
+        {
+            "model": "LogisticRegression",
+            "accuracy": 0.81,
+            "train_seconds": 0.2,
+            "interpretability": 5,
+        },
+        {
+            "model": "GradientBoosting",
+            "accuracy": 0.84,
+            "train_seconds": 9.0,
+            "interpretability": 1,
+        },
     ]
     by_accuracy = lana.rank(rows, priority={"accuracy": 5})
     by_shipping = lana.rank(
@@ -1653,15 +1663,26 @@ def test_the_refusal_tells_you_what_to_do_instead():
 
 
 _ALL_REGRESSION = [
-    "LinearRegression", "Ridge", "Lasso", "KNeighborsRegressor", "SVR",
-    "DecisionTreeRegressor", "RandomForestRegressor",
-    "GradientBoostingRegressor", "HistGradientBoostingRegressor",
+    "LinearRegression",
+    "Ridge",
+    "Lasso",
+    "KNeighborsRegressor",
+    "SVR",
+    "DecisionTreeRegressor",
+    "RandomForestRegressor",
+    "GradientBoostingRegressor",
+    "HistGradientBoostingRegressor",
     "MLPRegressor",
 ]
 _ALL_CLASSIFICATION = [
-    "LogisticRegression", "GaussianNB", "KNeighborsClassifier", "SVC",
-    "DecisionTreeClassifier", "RandomForestClassifier",
-    "GradientBoostingClassifier", "HistGradientBoostingClassifier",
+    "LogisticRegression",
+    "GaussianNB",
+    "KNeighborsClassifier",
+    "SVC",
+    "DecisionTreeClassifier",
+    "RandomForestClassifier",
+    "GradientBoostingClassifier",
+    "HistGradientBoostingClassifier",
     "MLPClassifier",
 ]
 
@@ -1669,20 +1690,20 @@ _ALL_CLASSIFICATION = [
 @pytest.mark.parametrize("model", _ALL_REGRESSION)
 def test_every_regression_model_repeats_exactly(model):
     df = _div_regression_signal()
-    a = kami.train(df, target="price", model=model, explain="silent",
-                   random_state=42)
-    b = kami.train(df, target="price", model=model, explain="silent",
-                   random_state=42)
+    a = kami.train(df, target="price", model=model, explain="silent", random_state=42)
+    b = kami.train(df, target="price", model=model, explain="silent", random_state=42)
     assert a.score == b.score, f"{model} is not reproducible"
 
 
 @pytest.mark.parametrize("model", _ALL_CLASSIFICATION)
 def test_every_classification_model_repeats_exactly(model):
     df = _classification_df()
-    a = kami.train(df, target="signed_up", model=model, explain="silent",
-                   random_state=42)
-    b = kami.train(df, target="signed_up", model=model, explain="silent",
-                   random_state=42)
+    a = kami.train(
+        df, target="signed_up", model=model, explain="silent", random_state=42
+    )
+    b = kami.train(
+        df, target="signed_up", model=model, explain="silent", random_state=42
+    )
     assert a.score == b.score, f"{model} is not reproducible"
 
 
@@ -1690,24 +1711,40 @@ def test_every_model_accepts_a_random_state_without_erroring():
     """The parameter must be safe to pass for ALL of them, whether or not the
     underlying estimator has one. kami decides where it applies."""
     for model in _ALL_REGRESSION:
-        kami.train(_div_regression_signal(), target="price", model=model,
-                   explain="silent", random_state=7)
+        kami.train(
+            _div_regression_signal(),
+            target="price",
+            model=model,
+            explain="silent",
+            random_state=7,
+        )
 
 
 def test_the_seed_actually_reaches_the_model():
     """A seed that changes nothing is worse than no seed - it looks like
     control you don't have. A stochastic model must move when it changes."""
     df = _div_regression_signal()
-    a = kami.train(df, target="price", model="RandomForestRegressor",
-                   explain="silent", random_state=1)
-    b = kami.train(df, target="price", model="RandomForestRegressor",
-                   explain="silent", random_state=999)
+    a = kami.train(
+        df,
+        target="price",
+        model="RandomForestRegressor",
+        explain="silent",
+        random_state=1,
+    )
+    b = kami.train(
+        df,
+        target="price",
+        model="RandomForestRegressor",
+        explain="silent",
+        random_state=999,
+    )
     assert a.score != b.score
 
 
 def test_the_result_records_the_seed_it_used():
-    r = kami.train(_div_regression_signal(), target="price",
-                   explain="silent", random_state=123)
+    r = kami.train(
+        _div_regression_signal(), target="price", explain="silent", random_state=123
+    )
     assert r.random_state == 123
 
 
@@ -1728,10 +1765,12 @@ def _duplicated_df(n=200, copies=60, seed=0):
     """A clean table with rows deliberately repeated - the classic reason a
     cross-validated score comes out too good."""
     rng = np.random.default_rng(seed)
-    base = pd.DataFrame({
-        "a": rng.normal(size=n),
-        "b": rng.normal(size=n),
-    })
+    base = pd.DataFrame(
+        {
+            "a": rng.normal(size=n),
+            "b": rng.normal(size=n),
+        }
+    )
     base["price"] = 3 * base["a"] - 2 * base["b"] + rng.normal(0, 0.3, n)
     return pd.concat([base, base.head(copies)], ignore_index=True)
 
@@ -1740,7 +1779,7 @@ def test_duplicate_rows_are_counted_and_announced(capsys):
     kami.train(_duplicated_df(), target="price", explain="guide")
     out = " ".join(capsys.readouterr().out.split())
     assert "exact copies" in out
-    assert "60" in out                       # the count, quoted back
+    assert "60" in out  # the count, quoted back
     assert "drop_duplicates" in out
 
 
@@ -1769,11 +1808,13 @@ def test_clean_data_gets_no_duplicate_warning(capsys):
 def test_contradictory_rows_are_called_out_separately(capsys):
     """Same features, different answer - a ceiling on any score, and a
     different problem from a plain copy."""
-    df = pd.DataFrame({
-        "a": [1.0, 1.0, 2.0, 2.0, 3.0, 3.0] * 8,
-        "b": [5.0, 5.0, 6.0, 6.0, 7.0, 7.0] * 8,
-        "price": [10.0, 99.0, 20.0, 88.0, 30.0, 77.0] * 8,
-    })
+    df = pd.DataFrame(
+        {
+            "a": [1.0, 1.0, 2.0, 2.0, 3.0, 3.0] * 8,
+            "b": [5.0, 5.0, 6.0, 6.0, 7.0, 7.0] * 8,
+            "price": [10.0, 99.0, 20.0, 88.0, 30.0, 77.0] * 8,
+        }
+    )
     kami.train(df, target="price", explain="guide")
     out = " ".join(capsys.readouterr().out.split())
     assert "identical columns but a DIFFERENT" in out
@@ -1801,11 +1842,13 @@ def test_a_useless_model_is_told_it_is_no_better_than_guessing(capsys):
     """Pure noise: R2 near zero. The scorecard has to say so in words, not
     just print a small number and a verdict."""
     rng = np.random.default_rng(0)
-    df = pd.DataFrame({
-        "a": rng.normal(size=300),
-        "b": rng.normal(size=300),
-        "price": rng.normal(size=300),      # unrelated to everything
-    })
+    df = pd.DataFrame(
+        {
+            "a": rng.normal(size=300),
+            "b": rng.normal(size=300),
+            "price": rng.normal(size=300),  # unrelated to everything
+        }
+    )
     kami.train(df, target="price", explain="guide")
     out = " ".join(capsys.readouterr().out.split()).lower()
     assert "no better than guessing" in out
@@ -1824,13 +1867,15 @@ def _collinear_df(n=300, seed=0):
     deserves the credit."""
     rng = np.random.default_rng(seed)
     sqft = rng.normal(2000, 500, n)
-    return pd.DataFrame({
-        "sqft": sqft,
-        "bedrooms": sqft / 500 + rng.normal(0, 0.15, n),      # r ~ 0.95
-        "bathrooms": sqft / 800 + rng.normal(0, 0.20, n),     # r ~ 0.90
-        "age": rng.integers(0, 60, n),                        # independent
-        "price": sqft * 300 + rng.normal(0, 20000, n),
-    })
+    return pd.DataFrame(
+        {
+            "sqft": sqft,
+            "bedrooms": sqft / 500 + rng.normal(0, 0.15, n),  # r ~ 0.95
+            "bathrooms": sqft / 800 + rng.normal(0, 0.20, n),  # r ~ 0.90
+            "age": rng.integers(0, 60, n),  # independent
+            "price": sqft * 300 + rng.normal(0, 20000, n),
+        }
+    )
 
 
 def test_correlated_columns_are_detected():

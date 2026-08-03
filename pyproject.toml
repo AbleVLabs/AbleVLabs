@@ -1,14 +1,17 @@
 [build-system]
-requires = ["setuptools>=61.0"]
+requires = ["setuptools>=77.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "ablevlabs"
-version = "0.8.0"
+version = "0.9.0"
 description = "AbleVLabs tools: kami, a machine-learning tutor that builds models and explains them in plain English; lana, a weighted record-comparison engine that weighs records attribute by attribute and tells you which wins; and agoge, a resistance-training coach that estimates reps in reserve and tracks fatigue, powered by the Vivanco Proximity-to-Failure Model."
 readme = "README.md"
 requires-python = ">=3.8"
-license = { text = "MIT" }
+# A plain SPDX string, not a TOML table. setuptools deprecated the table form
+# and stops supporting it on 2027-Feb-18, at which point builds break. Needs
+# setuptools>=77, hence the bump above.
+license = "MIT"
 authors = [{ name = "AbleVLabs" }]
 keywords = [
     "machine-learning", "scikit-learn", "regression", "classification",
@@ -22,7 +25,6 @@ classifiers = [
     "Intended Audience :: Developers",
     "Intended Audience :: Education",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.8",
     "Programming Language :: Python :: 3.9",
