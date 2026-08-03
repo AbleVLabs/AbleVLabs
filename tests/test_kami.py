@@ -1583,15 +1583,261 @@ def test_feature_importance_text_ranks_columns(capsys):
 
 
 def test_feature_importance_linear_shows_direction(capsys):
+    """Ridge is standardized before fitting, so its coefficients ARE
+    comparable and can carry a direction marker."""
+    result = kami.train(
+        _div_regression_signal(), target="price", model="Ridge", explain="silent"
+    )
+    kami.feature_importance(result, chart=False)
+    out = capsys.readouterr().out
+    assert "(+" in out or "(-" in out  # direction markers for linear models
+
+
+def test_feature_importance_says_the_coefficients_are_standardized(capsys):
+    """The wording matters as much as the number. A reader has to know these
+    are per-standard-deviation effects, not raw per-unit ones."""
+    result = kami.train(
+        _div_regression_signal(), target="price", model="Ridge", explain="silent"
+    )
+    kami.feature_importance(result, chart=False)
+    out = capsys.readouterr().out
+    assert "standardized" in out.lower()
+    assert "standard deviation" in out.lower()
+
+
+def test_unscaled_coefficients_are_refused_rather_than_ranked():
+    """The bug this replaced.
+
+    Plain LinearRegression is fitted on columns in their original units, so
+    one coefficient may be 'per dollar' and the next 'per year'. Ranking them
+    against each other says a column is more important when all that changed
+    was the measurement unit.
+
+    Kami refuses instead of printing the ranking with a caveat underneath -
+    the ranking IS the claim, and a disclaimer below it doesn't unmake it.
+    Same instinct as refusing to crown a bakeoff winner that found nothing.
+    """
     result = kami.train(
         _div_regression_signal(),
         target="price",
         model="LinearRegression",
         explain="silent",
     )
+    with pytest.raises(ValueError, match="original units"):
+        kami.feature_importance(result, chart=False)
+
+
+def test_the_refusal_tells_you_what_to_do_instead():
+    """A refusal without a way forward is just a wall."""
+    result = kami.train(
+        _div_regression_signal(),
+        target="price",
+        model="LinearRegression",
+        explain="silent",
+    )
+    try:
+        kami.feature_importance(result, chart=False)
+    except ValueError as e:
+        message = str(e)
+    assert "Ridge" in message
+    assert "RandomForestRegressor" in message
+
+
+# --- the audit -> clean -> train workflow ----------------------------------
+
+
+def test_look_points_at_audit_and_clean(capsys):
+    """The gap that started this: look() reported problems and then offered
+    only train(), so a beginner had nowhere to go with what it just told
+    them. audit() and clean() existed - look() never mentioned them."""
+    kami.look(_messy_df(), target="price")
+    out = " ".join(capsys.readouterr().out.split())
+    assert "kami.audit(" in out
+    assert "kami.clean(" in out
+
+
+def _duplicated_df(n=200, copies=60, seed=0):
+    """A clean table with rows deliberately repeated - the classic reason a
+    cross-validated score comes out too good."""
+    rng = np.random.default_rng(seed)
+    base = pd.DataFrame({
+        "a": rng.normal(size=n),
+        "b": rng.normal(size=n),
+    })
+    base["price"] = 3 * base["a"] - 2 * base["b"] + rng.normal(0, 0.3, n)
+    return pd.concat([base, base.head(copies)], ignore_index=True)
+
+
+def test_duplicate_rows_are_counted_and_announced(capsys):
+    kami.train(_duplicated_df(), target="price", explain="guide")
+    out = " ".join(capsys.readouterr().out.split())
+    assert "exact copies" in out
+    assert "60" in out                       # the count, quoted back
+    assert "drop_duplicates" in out
+
+
+def test_the_duplicate_warning_says_the_score_is_too_generous(capsys):
+    """A count on its own doesn't tell anyone why it matters."""
+    kami.train(_duplicated_df(), target="price", explain="guide")
+    out = " ".join(capsys.readouterr().out.split()).lower()
+    assert "too generous" in out
+    assert "memorised" in out or "memorized" in out
+
+
+def test_duplicates_are_reported_not_silently_deleted():
+    """Repeats are sometimes real. Deleting somebody's rows without asking is
+    worse than reporting a caveated number."""
+    df = _duplicated_df()
+    result = kami.train(df, target="price", explain="silent")
+    assert result.n_rows == len(df)
+
+
+def test_clean_data_gets_no_duplicate_warning(capsys):
+    kami.train(_div_regression_signal(), target="price", explain="guide")
+    out = " ".join(capsys.readouterr().out.split()).lower()
+    assert "exact copies" not in out
+
+
+def test_contradictory_rows_are_called_out_separately(capsys):
+    """Same features, different answer - a ceiling on any score, and a
+    different problem from a plain copy."""
+    df = pd.DataFrame({
+        "a": [1.0, 1.0, 2.0, 2.0, 3.0, 3.0] * 8,
+        "b": [5.0, 5.0, 6.0, 6.0, 7.0, 7.0] * 8,
+        "price": [10.0, 99.0, 20.0, 88.0, 30.0, 77.0] * 8,
+    })
+    kami.train(df, target="price", explain="guide")
+    out = " ".join(capsys.readouterr().out.split())
+    assert "identical columns but a DIFFERENT" in out
+
+
+# --- regression baseline ---------------------------------------------------
+
+
+def test_regression_scorecard_shows_a_baseline(capsys):
+    """Classification was always told what guessing looks like. Regression
+    got an R2 with nothing to judge it against."""
+    kami.train(_div_regression_signal(), target="price", explain="guide")
+    out = " ".join(capsys.readouterr().out.split())
+    assert "Baseline RMSE" in out
+    assert "always guess the average" in out
+
+
+def test_the_baseline_is_compared_in_plain_english(capsys):
+    kami.train(_div_regression_signal(), target="price", explain="guide")
+    out = " ".join(capsys.readouterr().out.split()).lower()
+    assert "closer" in out
+
+
+def test_a_useless_model_is_told_it_is_no_better_than_guessing(capsys):
+    """Pure noise: R2 near zero. The scorecard has to say so in words, not
+    just print a small number and a verdict."""
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame({
+        "a": rng.normal(size=300),
+        "b": rng.normal(size=300),
+        "price": rng.normal(size=300),      # unrelated to everything
+    })
+    kami.train(df, target="price", explain="guide")
+    out = " ".join(capsys.readouterr().out.split()).lower()
+    assert "no better than guessing" in out
+
+
+def test_the_baseline_explains_what_r2_actually_measures(capsys):
+    kami.train(_div_regression_signal(), target="price", explain="teacher")
+    out = " ".join(capsys.readouterr().out.split()).lower()
+    assert "r2 = 0" in out
+    assert "negative r2" in out
+
+
+def _collinear_df(n=300, seed=0):
+    """Three columns telling the same story, like sqft / bedrooms / bathrooms
+    in a housing table. The model predicts well and cannot say which one
+    deserves the credit."""
+    rng = np.random.default_rng(seed)
+    sqft = rng.normal(2000, 500, n)
+    return pd.DataFrame({
+        "sqft": sqft,
+        "bedrooms": sqft / 500 + rng.normal(0, 0.15, n),      # r ~ 0.95
+        "bathrooms": sqft / 800 + rng.normal(0, 0.20, n),     # r ~ 0.90
+        "age": rng.integers(0, 60, n),                        # independent
+        "price": sqft * 300 + rng.normal(0, 20000, n),
+    })
+
+
+def test_correlated_columns_are_detected():
+    pairs = kami._find_correlated_pairs(_collinear_df().drop(columns=["price"]))
+    found = {frozenset((a, b)) for a, b, _ in pairs}
+    assert frozenset(("sqft", "bedrooms")) in found
+    assert all(r >= 0.8 for _, _, r in pairs)
+
+
+def test_independent_columns_are_not_flagged():
+    """A false alarm here would train people to ignore the warning."""
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame({c: rng.normal(size=200) for c in "abcd"})
+    assert kami._find_correlated_pairs(df) == []
+
+
+def test_correlated_pairs_are_sorted_strongest_first():
+    pairs = kami._find_correlated_pairs(_collinear_df().drop(columns=["price"]))
+    assert pairs == sorted(pairs, key=lambda t: -t[2])
+
+
+def test_train_warns_about_entangled_columns(capsys):
+    kami.train(_collinear_df(), target="price", explain="guide")
+    out = " ".join(capsys.readouterr().out.split()).lower()
+    assert "move together" in out
+
+
+def test_the_result_carries_the_correlated_pairs():
+    result = kami.train(_collinear_df(), target="price", explain="silent")
+    assert result.correlated_pairs
+    assert all(len(p) == 3 for p in result.correlated_pairs)
+
+
+def test_feature_importance_says_the_ranking_is_unstable(capsys):
+    """The actual complaint this fixes.
+
+    Someone who knows square footage drives price sees it share the top with
+    bedrooms and bathrooms and concludes the ranking is broken. It isn't - the
+    three columns tell the model the same story and it has no way to attribute
+    the credit. Kami has to say that, or the reader draws the wrong conclusion.
+    """
+    result = kami.train(_collinear_df(), target="price", explain="silent")
     kami.feature_importance(result, chart=False)
-    out = capsys.readouterr().out
-    assert "(+" in out or "(-" in out  # direction markers for linear models
+    out = " ".join(capsys.readouterr().out.split()).lower()
+    assert "unstable" in out
+    assert "arbitrarily" in out
+
+
+def test_the_warning_says_permutation_importance_would_not_help_either(capsys):
+    """Otherwise the obvious next question - 'so use a better measure?' - gets
+    the wrong answer. Nothing separates entangled columns."""
+    result = kami.train(_collinear_df(), target="price", explain="silent")
+    kami.feature_importance(result, chart=False)
+    out = " ".join(capsys.readouterr().out.split()).lower()
+    assert "permutation" in out
+
+
+def test_no_instability_warning_when_columns_are_independent(capsys):
+    result = kami.train(_div_regression_signal(), target="price", explain="silent")
+    kami.feature_importance(result, chart=False)
+    out = " ".join(capsys.readouterr().out.split()).lower()
+    assert "unstable" not in out
+
+
+def test_tree_importance_warns_about_its_cardinality_bias(capsys):
+    """Gini importance quietly favours columns with many distinct values, so
+    an ID column can outrank a real driver. A reader who isn't told that will
+    trust the wrong row."""
+    result = kami.train(_div_regression_signal(), target="price", explain="silent")
+    kami.feature_importance(result, chart=False)
+    # Flatten first: _wrap() breaks lines at ~78 chars and will happily split a
+    # phrase down the middle, so a raw substring match fails on wording that is
+    # actually present. Same trick the bakeoff tests use.
+    out = " ".join(capsys.readouterr().out.split()).lower()
+    assert "many distinct values" in out
 
 
 # --- what-if sensitivity analysis (kami.whatif) -----------------------------

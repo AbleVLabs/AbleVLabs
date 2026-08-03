@@ -352,6 +352,170 @@ def _find_id_like(X: pd.DataFrame) -> list[str]:
     return suspects
 
 
+def _baseline_rmse(y) -> float:
+    """Typical error of always guessing the average - the standard deviation.
+
+    Classification has always been told what guessing looks like ("beats the
+    most common answer"). Regression was handed an R2 and nothing to judge it
+    against, which is a large part of why a perfectly reasonable score can
+    look wrong.
+    """
+    return float(np.std(np.asarray(y, dtype=float)))
+
+
+def _explain_baseline(baseline: float, rmse: float, explain: str) -> None:
+    """Put the model's error beside the do-nothing baseline, in words.
+
+    Lives in one function because both the holdout and the cross-validation
+    paths print a regression scorecard, and two copies of this would drift.
+    """
+    if not baseline or baseline <= 0 or rmse is None:
+        return
+    closer = 1 - (rmse / baseline)
+    _say(
+        _wrap(
+            f"   Read those two together: always guessing the average would "
+            f"miss by about {baseline:,.0f}, and your model misses by about "
+            f"{rmse:,.0f} - "
+            + (f"{closer:.0%} closer."
+               if closer > 0.005 else
+               "which is NO BETTER than guessing. The model hasn't found "
+               "anything usable in these columns."),
+            first="   ", indent="   ",
+        ),
+        explain, 1,
+    )
+    _say(
+        _wrap(
+            "That comparison is exactly what R2 measures. R2 = 0 means you "
+            "only matched the always-guess-the-average baseline; R2 = 1 means "
+            "perfect; a negative R2 means you would have done better by "
+            "guessing.",
+            first="    ", indent="    ",
+        ),
+        explain, 2,
+    )
+
+
+def _warn_duplicate_rows(X: pd.DataFrame, y: pd.Series, target: str,
+                         explain: str) -> int:
+    """Flag repeated rows, which make every score that follows too generous.
+
+    Two shapes, and they mean different things:
+
+      identical everywhere       a copy. Cross-validation grades the model on
+                                 a row it memorised from the training fold.
+
+      identical features, but    contradictory records. No model can tell them
+      a different answer         apart, so they cap the achievable score - and
+                                 usually mean two different things got merged
+                                 into one table.
+
+    Returns the number of full duplicates, mostly so tests can assert on it.
+    """
+    frame = X.copy()
+    frame[target] = y.values
+
+    full = int(frame.duplicated().sum())
+    feature_only = int(X.duplicated().sum())
+    conflicting = feature_only - full
+    n = len(frame)
+    if n == 0 or (full == 0 and conflicting == 0):
+        return 0
+
+    if full:
+        share = full / n
+        _say(
+            _wrap(
+                f"Kami: HEADS UP - {full:,} of your {n:,} rows ({share:.0%}) are "
+                f"exact copies of another row. The score below will be too "
+                f"generous: when the same row appears in both the training and "
+                f"testing halves, the model is graded on something it has "
+                f"already memorised."
+            ),
+            explain, 1,
+        )
+        _say(
+            _wrap(
+                f"   If the repeats aren't meaningful, drop them and re-run:\n"
+                f"       df = df.drop_duplicates()\n"
+                f"       result = kami.train(df, target='{target}')\n"
+                f"   Then compare the two scores. The gap is what the copies "
+                f"were worth.",
+                first="   ", indent="   ",
+            ),
+            explain, 1,
+        )
+        _say(
+            _wrap(
+                "I'm telling you rather than deleting them, because repeats are "
+                "sometimes real - two houses can genuinely share every listed "
+                "feature. That's your call to make, not mine.",
+                first="    ", indent="    ",
+            ),
+            explain, 2,
+        )
+
+    if conflicting:
+        _say(
+            _wrap(
+                f"Kami: {conflicting:,} row(s) have identical columns but a "
+                f"DIFFERENT '{target}'. Nothing can tell those apart, so they "
+                f"put a ceiling on any score - it usually means a column that "
+                f"would separate them is missing, or two datasets got merged."
+            ),
+            explain, 1,
+        )
+    return full
+
+
+_CORR_HIGH = 0.80        # worth mentioning
+_CORR_SEVERE = 0.95      # the two columns are effectively the same thing
+
+
+def _find_correlated_pairs(X: pd.DataFrame, threshold: float = _CORR_HIGH,
+                           max_cols: int = 200) -> list:
+    """Pairs of numeric columns that move together, strongest first.
+
+    Why this matters more than it looks: when two columns carry nearly the
+    same information, the model cannot tell which one is doing the work. It
+    splits the credit between them, and the split is arbitrary - retrain with
+    a different seed and the order can change.
+
+    That makes a feature-importance ranking LOOK wrong. Someone who knows
+    square footage drives house price sees it share the top with bedrooms and
+    bathrooms, and concludes the model is broken. It isn't; the three columns
+    are telling it the same story and it has no way to attribute the credit.
+
+    Worth knowing: permutation importance does NOT fix this. Shuffle square
+    footage and bedrooms quietly covers for it, so both look unimportant -
+    which is arguably a worse lie. The honest answer is to SAY the columns are
+    entangled, not to pick a winner.
+
+    Returns (col_a, col_b, r) sorted by |r| descending.
+    """
+    num = X.select_dtypes(include="number")
+    # A wide one-hot frame makes this O(n^2) for no benefit - dummy columns are
+    # correlated by construction and nobody needs telling.
+    if num.shape[1] < 2 or num.shape[1] > max_cols:
+        return []
+
+    try:
+        corr = num.corr(numeric_only=True).abs()
+    except Exception:                                        # noqa: BLE001
+        return []
+
+    pairs = []
+    cols = list(corr.columns)
+    for i, a in enumerate(cols):
+        for b in cols[i + 1:]:
+            r = corr.loc[a, b]
+            if pd.notna(r) and r >= threshold:
+                pairs.append((a, b, float(r)))
+    pairs.sort(key=lambda t: -t[2])
+    return pairs
+
+
 def _name_leak_suspects(target, feature_cols) -> list:
     """Columns whose NAME looks derived from the target (e.g. target 'price' -> 'price_k')."""
     t = str(target).lower()
@@ -734,24 +898,70 @@ def _instantiate(model_class, random_state):
     return model_class(**kwargs)
 
 
-_SCALE_MODELS = {"KNeighborsRegressor", "KNeighborsClassifier", "SVR", "SVC",
-                 "MLPRegressor", "MLPClassifier"}
+# Models that compare rows by distance. Without scaling, a column measured in
+# thousands drowns out one measured in single digits purely by being bigger.
+_SCALE_DISTANCE = {"KNeighborsRegressor", "KNeighborsClassifier", "SVR", "SVC",
+                   "MLPRegressor", "MLPClassifier"}
+
+# Models with a penalty term. This is NOT cosmetic - it changes the answer.
+#
+# Ridge penalises the sum of SQUARED coefficients, Lasso the sum of their
+# absolute values. Either way the penalty is applied to the coefficients as
+# they come, and a coefficient's size depends on its column's units. Price in
+# dollars (0-500000) earns a tiny coefficient; age in years (0-100) earns a
+# large one. The penalty then falls almost entirely on age, regardless of
+# which column actually predicts better - and Lasso will zero out whole
+# features essentially by unit size.
+#
+# Standardising first puts every column on the same footing so the penalty
+# reflects predictive value rather than choice of measurement unit. This is
+# not a preference; sklearn's own user guide says to do it.
+_SCALE_PENALISED = {"Ridge", "Lasso", "ElasticNet", "LogisticRegression",
+                    "SGDRegressor", "SGDClassifier"}
+
+_SCALE_MODELS = _SCALE_DISTANCE | _SCALE_PENALISED
+
+_SCALE_REASON = {
+    "distance": ("compares rows by distance, so otherwise a column with bigger "
+                 "numbers would drown out the rest"),
+    "penalised": ("shrinks its coefficients toward zero, and how hard each one "
+                  "gets shrunk depends on that column's units - so without "
+                  "scaling it would penalise a column for being measured in "
+                  "small numbers rather than for being unhelpful"),
+}
 
 
 def _maybe_scale(estimator, explain, announce=True):
-    """Wrap distance-based models (KNN/SVM/MLP) in a StandardScaler pipeline so columns
-    on different scales can't dominate just by being bigger. Others pass through."""
-    if type(estimator).__name__ in _SCALE_MODELS:
-        from sklearn.preprocessing import StandardScaler
-        from sklearn.pipeline import Pipeline
-        if announce:
-            _say(_wrap(
-                f"Kami: Scaling your number columns to a common range first - "
-                f"{type(estimator).__name__} compares rows by distance, so otherwise a "
-                f"column with bigger numbers would drown out the rest.",
-                first="", indent="      "), explain, 1)
-        return Pipeline([("scale", StandardScaler()), ("model", estimator)])
-    return estimator
+    """Wrap models that need a common scale in a StandardScaler pipeline.
+
+    Two separate reasons, deliberately named separately in the explanation:
+      distance-based (KNN/SVM/MLP) - scale changes which rows look similar
+      penalised (Ridge/Lasso/ElasticNet/LogisticRegression) - scale changes
+        which coefficients the penalty attacks
+
+    Plain LinearRegression is left alone: ordinary least squares is
+    scale-equivariant, so scaling changes the coefficients but not a single
+    prediction. (Its coefficients still shouldn't be RANKED against each
+    other unscaled - that's feature_importance's job to handle.)
+
+    The scaler goes INSIDE a Pipeline so cross-validation refits it on each
+    training fold. A scaler fitted on all the data before splitting would
+    leak the test set's mean and standard deviation into training.
+    """
+    name = type(estimator).__name__
+    if name not in _SCALE_MODELS:
+        return estimator
+
+    from sklearn.preprocessing import StandardScaler
+    from sklearn.pipeline import Pipeline
+
+    why = _SCALE_REASON["distance" if name in _SCALE_DISTANCE else "penalised"]
+    if announce:
+        _say(_wrap(
+            f"Kami: Scaling your number columns to a common range first - "
+            f"{name} {why}.",
+            first="", indent="      "), explain, 1)
+    return Pipeline([("scale", StandardScaler()), ("model", estimator)])
 
 
 def _model_label(model) -> str:
@@ -958,6 +1168,7 @@ class KamiResult:
         baseline=None,
         confidence=None,
         confidence_reason=None,
+        correlated_pairs=None,
     ):
         self.raw = model
         self.task = task
@@ -993,6 +1204,9 @@ class KamiResult:
         self.baseline = baseline
         self.confidence = confidence
         self.confidence_reason = confidence_reason
+        # (col_a, col_b, r) for columns that move together. feature_importance()
+        # needs these to say when a ranking is unstable rather than wrong.
+        self.correlated_pairs = correlated_pairs or []
 
     def summary(self) -> None:
         """Print a plain-English recap of how this model was built.
@@ -1690,7 +1904,11 @@ def look(data=_OMITTED, target: str | None = None,
     _emit(f"   See all {sum(len(v) for v in _MODEL_GROUPS[detected].values())} "
           f"models you could use instead:  kami.models('{detected}')")
 
-    _emit("\n   Next step - train a model. Easiest is to let Kami pick the recommended one:")
+    _emit("\n   Next step - check the data is trustworthy before modelling on it:")
+    _emit(f"      kami.audit(df, target='{target}')      # what's wrong with it?")
+    _emit(f"      df = kami.clean(df, target='{target}')  # fix what can be fixed")
+
+    _emit("\n   Or go straight to training. Easiest is to let Kami pick the recommended one:")
     _emit(f"      result = kami.train(df, target='{target}')")
     _emit("\n   ...or choose a specific model by name:")
     _emit(f"      result = kami.train(df, target='{target}', model='{recommended}')")
@@ -1949,8 +2167,8 @@ def _crossval_and_report(model, X, y, task, target, explain, random_state):
         )
         fold_rows = [(i, float(s), f"{s:.1%}") for i, s in enumerate(scores, 1)]
     else:
-        baseline = None
         rmse = float(np.sqrt(mean_squared_error(y, cv_preds)))
+        baseline = _baseline_rmse(y)
         verdict, meaning = _interpret_score("regression", score)
         _show_scorecard(
             [
@@ -1959,11 +2177,13 @@ def _crossval_and_report(model, X, y, task, target, explain, random_state):
                 (f"Average R2 ({folds} folds)", f"{score:.3f}"),
                 ("Spread across folds (+/-)", f"{spread:.3f}"),
                 ("RMSE (typical error size)", f"{rmse:.3f}"),
+                ("Baseline RMSE (always guess the average)", f"{baseline:.3f}"),
                 ("Verdict", verdict),
                 ("Data", data_line),
             ],
             explain,
         )
+        _explain_baseline(baseline, rmse, explain)
         fold_rows = [(i, float(s), f"{s:.3f}") for i, s in enumerate(scores, 1)]
 
     # a little ASCII bar chart of the fold scores, so the spread is visible at a glance
@@ -2156,6 +2376,18 @@ def train(
             1,
         )
 
+    # Duplicate rows quietly inflate every score kami is about to print.
+    #
+    # Cross-validation puts a copy of a training row into the test fold, so
+    # the model gets graded on something it has already memorised. Unlike most
+    # of what kami warns about, this can be worth tenths of an R2.
+    #
+    # Warned, not dropped. Two houses can genuinely share every listed
+    # feature, and silently deleting somebody's rows is a bigger sin than
+    # reporting a number with a caveat attached. But the caveat has to be
+    # loud, because the score itself looks fine.
+    _warn_duplicate_rows(X, y, target, explain)
+
     # capture the columns the user actually types (the original ones, before we
     # engineer dates or one-hot encode), so predict()'s template matches their data
     input_columns = list(X.columns)
@@ -2180,6 +2412,35 @@ def train(
         else:
             impute[col] = "Missing"
     prep_text_cols = _text_columns(X)
+
+    # Look for entangled columns BEFORE one-hot encoding: dummy columns are
+    # correlated by construction and would drown the real finding in noise.
+    correlated_pairs = _find_correlated_pairs(X)
+    if correlated_pairs:
+        worst = correlated_pairs[0]
+        _say(
+            _wrap(
+                f"Kami: '{worst[0]}' and '{worst[1]}' move together almost "
+                f"perfectly (r = {worst[2]:.2f})"
+                + (f", and {len(correlated_pairs) - 1} other pair(s) are close "
+                   f"behind" if len(correlated_pairs) > 1 else "")
+                + ". The model can still predict well, but it can't tell which "
+                  "of them deserves the credit."
+            ),
+            explain, 1,
+        )
+        _say(
+            _wrap(
+                "This is called multicollinearity. When two columns carry the "
+                "same information, the model splits the credit between them "
+                "arbitrarily - so a feature-importance ranking can look wrong "
+                "even though the predictions are fine. Judge them as a group, "
+                "not as a league table.",
+                first="    ", indent="    ",
+            ),
+            explain, 2,
+        )
+
     X, cat_keep = _encode_categoricals(X, explain)
 
     _check_size(len(X), explain)
@@ -2281,6 +2542,9 @@ def train(
         else:
             score = r2_score(y_test, preds)
             rmse = float(np.sqrt(mean_squared_error(y_test, preds)))
+            # Baseline from the TEST rows, not all of them - it has to be the
+            # bar the reported score actually cleared.
+            baseline = _baseline_rmse(y_test)
             verdict, meaning = _interpret_score("regression", score)
             _show_scorecard(
                 [
@@ -2288,11 +2552,13 @@ def train(
                     ("Problem", "regression (predicting a number)"),
                     ("R2 score (unseen test data)", f"{score:.3f}"),
                     ("RMSE (typical error size)", f"{rmse:.3f}"),
+                    ("Baseline RMSE (always guess the average)", f"{baseline:.3f}"),
                     ("Verdict", verdict),
                     ("Data", data_line),
                 ],
                 explain,
             )
+            _explain_baseline(baseline, rmse, explain)
         eval_actual = np.asarray(y_test)
         eval_pred = np.asarray(preds)
         # keep the probabilities too, so metrics like ROC AUC can be worked out later
@@ -2387,6 +2653,7 @@ def train(
         baseline=baseline,
         confidence=conf_level,
         confidence_reason=conf_reason,
+        correlated_pairs=correlated_pairs,
     )
 
 
@@ -3194,18 +3461,48 @@ def translate(term: str = None) -> None:
 def feature_importance(result, top: int = 15, save: str = None, chart: bool = True) -> None:
     """Show which columns the model leaned on most, ranked from strongest down.
 
-    Prints a plain-English ranking (strong / moderate / minor influence, with the
-    direction for linear models) and, unless chart=False, draws a bar chart too.
+    Prints a plain-English ranking (strong / moderate / minor influence) and,
+    unless chart=False, draws a bar chart too.
 
-    Works for tree-based models (RandomForest, GradientBoosting, DecisionTree) and
-    the linear models (which expose coefficients). Models like KNN or SVR don't
-    provide this - re-train with a tree-based model to see it.
+    WHAT IT MEASURES depends on the model, because one method does not fit all:
+
+      Tree models (RandomForest, GradientBoosting, DecisionTree)
+          share of the model's decisions each column drives. Strength only,
+          no direction. Note this measure favours columns with many distinct
+          values, so an ID or timestamp can rank high for the wrong reason.
+
+      Scaled linear models (Ridge, Lasso, LogisticRegression)
+          standardized coefficients - the effect of moving that column by one
+          standard deviation. Comparable across columns, and signed, so you
+          get direction too.
+
+      Plain LinearRegression
+          REFUSED. Its coefficients are in each column's own units, so one may
+          be 'per dollar' and the next 'per year'. Ranking those against each
+          other measures your choice of units, not importance. Use Ridge (kami
+          standardizes it for you) or a tree model instead.
+
+      KNN, SVR
+          no importances of any kind - the model never forms a per-column
+          weight. Re-train with a tree model.
 
     Example:  result = kami.train(df, target='price'); kami.feature_importance(result)
     """
     if not isinstance(result, KamiResult):
         raise ValueError("kami.feature_importance() expects the result from kami.train().")
+    # See through a scaling Pipeline to the estimator that actually holds the
+    # coefficients. Ridge, Lasso and LogisticRegression are wrapped now, and a
+    # Pipeline has no .coef_ of its own.
     model = result.raw
+    was_scaled = False
+    try:
+        from sklearn.pipeline import Pipeline
+        if isinstance(model, Pipeline):
+            was_scaled = "scale" in model.named_steps
+            model = model.named_steps["model"]
+    except Exception:
+        pass
+
     names = list(result.feature_columns)
     signed = None
     if hasattr(model, "feature_importances_"):
@@ -3213,13 +3510,34 @@ def feature_importance(result, top: int = 15, save: str = None, chart: bool = Tr
         kind = "importance (share of the decisions)"
         mode = "tree"
     elif hasattr(model, "coef_"):
+        # A coefficient's SIZE depends on its column's units. On unscaled
+        # data, one on square_feet (values ~2000) and one on bedrooms
+        # (values ~3) are per-square-foot and per-bedroom - different
+        # quantities, and ranking them against each other is meaningless.
+        #
+        # When the model sat behind a StandardScaler every column was in
+        # standard deviations, so the coefficients ARE comparable. When it
+        # didn't, kami refuses to rank rather than printing a ranking with a
+        # disclaimer under it - the ranking is the claim, and a caveat
+        # doesn't unmake it.
+        if not was_scaled:
+            raise ValueError(
+                f"{result.model_name} was fitted on your columns in their original "
+                f"units, so its coefficients can't be ranked against each other - "
+                f"one might be 'per dollar' and the next 'per year'. A bigger number "
+                f"would just mean smaller units, not a stronger effect.\n\n"
+                f"  To see what actually matters, re-train with either:\n"
+                f"      model='Ridge'                  (kami scales it for you)\n"
+                f"      model='RandomForest{'Regressor' if result.task == 'regression' else 'Classifier'}'  "
+                f"(measures importance directly)"
+            )
         coef = np.asarray(model.coef_, dtype=float)
         if coef.ndim == 1:
             signed = coef
         elif coef.shape[0] == 1:
             signed = coef[0]
         vals = np.abs(coef).mean(axis=0) if coef.ndim > 1 else np.abs(coef)
-        kind = "weight (size of the coefficient)"
+        kind = "standardized coefficient (effect per 1 standard deviation)"
         mode = "linear"
     else:
         fallback = "RandomForestRegressor" if result.task == "regression" else "RandomForestClassifier"
@@ -3259,15 +3577,48 @@ def feature_importance(result, top: int = 15, save: str = None, chart: bool = Tr
                     title=f"WHICH COLUMNS MATTER MOST (for '{result.target}')")
     top_name = names[int(np.argmax(vals))]
     _emit(_wrap(f"Kami: '{top_name}' is most associated with '{result.target}'."))
+
+    # If the columns at the top move together, the ORDER between them is
+    # arbitrary. Saying so is the difference between a reader trusting a
+    # ranking that happens to be unstable and understanding what they're
+    # looking at. This is the commonest reason importance "looks wrong".
+    shown = {str(names[i]) for i in order}
+    entangled = [p for p in getattr(result, "correlated_pairs", [])
+                 if str(p[0]) in shown and str(p[1]) in shown]
+    if entangled:
+        a, b, r = entangled[0]
+        _emit("")
+        _emit(_wrap(
+            f"    CAREFUL - this ranking is unstable. '{a}' and '{b}' move "
+            f"together (r = {r:.2f})"
+            + (f", as do {len(entangled) - 1} other pair(s) in this list"
+               if len(entangled) > 1 else "")
+            + ". When two columns carry the same information the model splits "
+              "the credit between them arbitrarily, so their ORDER here means "
+              "little - retrain with a different random_state and it can flip.",
+            first="    ", indent="    "))
+        _emit(_wrap(
+            f"    Read them as one group that matters, not as a league table. "
+            f"To find out which one really drives '{result.target}', you need "
+            f"data where they don't move together - or subject knowledge. No "
+            f"importance measure can separate them, permutation included.",
+            first="    ", indent="    "))
     if mode == "linear" and signed is not None:
         _emit(_wrap(
-            "    (+ means higher values push the prediction up, - means down. A "
-            "coefficient's size also depends on that column's units, so compare with care.)",
+            "    These are standardized coefficients: each one is the effect of moving "
+            "that column by one standard deviation, so they're on a common footing and "
+            "can be compared. + pushes the prediction up, - pushes it down.",
             first="    ", indent="    "))
     elif mode == "tree":
         _emit(_wrap(
             "    Importance is the share of the model's decisions a column drives - it "
             "shows strength, not direction (whether it pushes the answer up or down).",
+            first="    ", indent="    "))
+        _emit(_wrap(
+            "    One caution: this measure quietly favours columns with many distinct "
+            "values. An ID or a timestamp can rank high purely for having lots of values "
+            "to split on, not because it predicts anything. If something implausible is "
+            "at the top, that's usually why.",
             first="    ", indent="    "))
 
     if not chart:
