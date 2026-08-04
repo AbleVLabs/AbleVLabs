@@ -2006,18 +2006,34 @@ def look(data=_OMITTED, target: str | None = None,
             first="   ", indent="   ",
         ))
         _emit("")
-        _emit("   Next steps:")
+        # The order here IS the lesson. Auditing and cleaning used to sit in a
+        # "tip" underneath, after training had already been suggested - so
+        # everyone went straight from look() to train(), which is exactly the
+        # habit this library exists to break. A real workflow checks the data
+        # before modelling it, so the numbered path now says so.
+        _emit("   Next steps - this is the order a data scientist works in:")
         _emit("     1.  Decide which column you want to predict (this is your 'target').")
         _emit("         Not sure? Run kami.recommend(df) for suggestions.")
-        _emit("     2.  Run look again WITH that target, and Kami will recommend a model:")
+        _emit("     2.  Check whether you can TRUST the data before modelling on it:")
+        _emit(f"             kami.audit(df, target='{example_col}')")
+        _emit("         Finds duplicates, blanks, dead columns, numbers stored as text,")
+        _emit("         stray spaces, mixed capitalisation, leakage. It only reports -")
+        _emit("         nothing is changed.")
+        _emit("     3.  Fix what it found:")
+        _emit("             df = kami.clean(df)")
+        _emit("         Trims spaces, unifies capitalisation ('Boston'/'boston'), converts")
+        _emit("         numbers stored as text, drops dead columns and exact duplicate rows.")
+        _emit("         Every change is announced. Keep the result - it returns a new frame.")
+        _emit("     4.  Look again WITH the target, and Kami will recommend a model:")
         _emit(f"             kami.look(df, target='{example_col}')      # <- use your own column name")
-        _emit("     3.  Then train it (Kami guides you and picks a safe default model):")
+        _emit("     5.  Then train it (Kami picks a safe default and explains as it goes):")
         _emit(f"             result = kami.train(df, target='{example_col}')")
         _emit("")
         _emit(_wrap(
-            "Tip: to check your data for common problems first (missing values, duplicates, "
-            "leakage, columns that won't help), run kami.audit(df) or "
-            f"kami.audit(df, target='{example_col}').",
+            "You can skip to step 5 and kami will still work - it cleans what it must "
+            "in order to train. But it will be guessing at things you could have "
+            "decided, and a model built on data you never checked is a number you "
+            "cannot defend.",
             first="   ", indent="   ",
         ))
         return
@@ -2064,11 +2080,17 @@ def look(data=_OMITTED, target: str | None = None,
     _emit(f"   See all {sum(len(v) for v in _MODEL_GROUPS[detected].values())} "
           f"models you could use instead:  kami.models('{detected}')")
 
-    _emit("\n   Next step - check the data is trustworthy before modelling on it:")
-    _emit(f"      kami.audit(df, target='{target}')      # what's wrong with it?")
-    _emit(f"      df = kami.clean(df, target='{target}')  # fix what can be fixed")
+    _emit("\n   Next step - check the data before you model on it:")
+    _emit(f"      kami.audit(df, target='{target}')   # what's wrong with it? (reports only)")
+    _emit( "      df = kami.clean(df)                # fix what can be fixed")
+    _emit(_wrap(
+        "clean() handles the mechanical things: stray spaces, 'Boston' vs 'boston', "
+        "numbers stored as text, dead columns, duplicate rows. It leaves outliers "
+        "and missing values alone on purpose - those need you to decide what the "
+        "data means.",
+        first="      ", indent="      "))
 
-    _emit("\n   Or go straight to training. Easiest is to let Kami pick the recommended one:")
+    _emit("\n   Then train. Easiest is to let Kami pick the recommended model:")
     _emit(f"      result = kami.train(df, target='{target}')")
     _emit("\n   ...or choose a specific model by name:")
     _emit(f"      result = kami.train(df, target='{target}', model='{recommended}')")
@@ -3741,19 +3763,49 @@ def feature_importance(result, top: int = 15, save: str = None, chart: bool = Tr
         a, b, r = entangled[0]
         _emit("")
         _emit(_wrap(
-            f"    CAREFUL - this ranking is unstable. '{a}' and '{b}' move "
+            f"    CAREFUL - this ranking hides things. '{a}' and '{b}' move "
             f"together (r = {r:.2f})"
             + (f", as do {len(entangled) - 1} other pair(s) in this list"
                if len(entangled) > 1 else "")
-            + ". When two columns carry the same information the model splits "
-              "the credit between them arbitrarily, so their ORDER here means "
-              "little - retrain with a different random_state and it can flip.",
+            + ".",
             first="    ", indent="    "))
+
+        if mode == "tree":
+            # Trees do NOT share credit between correlated columns - at every
+            # split they take the single best one, so the runner-up gets
+            # nothing at all. A column showing 0% here can be worth 85% the
+            # moment its twin is removed. Saying the "order might flip"
+            # badly undersells that.
+            _emit(_wrap(
+                "    A tree picks ONE column at every split, so when two carry "
+                "the same information the marginally better one wins every "
+                "time and the other is left near zero. A column showing 0% "
+                "here is not necessarily useless - it may just be standing "
+                "behind its twin.",
+                first="    ", indent="    "))
+        else:
+            _emit(_wrap(
+                "    A linear model splits the weight between columns that "
+                "move together, and the split is arbitrary - retrain with a "
+                "different random_state and it can shift.",
+                first="    ", indent="    "))
+
         _emit(_wrap(
             f"    Read them as one group that matters, not as a league table. "
-            f"To find out which one really drives '{result.target}', you need "
-            f"data where they don't move together - or subject knowledge. No "
-            f"importance measure can separate them, permutation included.",
+            f"No importance measure can separate entangled columns - "
+            f"permutation included, because shuffling one lets the other "
+            f"quietly cover for it.",
+            first="    ", indent="    "))
+        _emit(_wrap(
+            f"    To find out what a column is really worth, drop it and "
+            f"retrain:",
+            first="    ", indent="    "))
+        _emit(f"        kami.train(df.drop(columns=['{a}']), "
+              f"target='{result.target}')")
+        _emit(_wrap(
+            f"    If the score barely moves, the others were carrying the same "
+            f"signal all along. If it collapses, that column really was doing "
+            f"the work.",
             first="    ", indent="    "))
     if mode == "linear" and signed is not None:
         _emit(_wrap(

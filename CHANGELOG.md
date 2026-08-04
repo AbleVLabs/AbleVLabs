@@ -1,5 +1,87 @@
 # Changelog
 
+## 0.9.1 — kami: column types get their real names
+
+`look()` now shows the data-science term beside the plain-English one:
+
+```
+sqft        whole numbers (integer), e.g. 3419, 2528, 4360   (467 distinct)
+bathrooms   decimal numbers (float),  e.g. 3.8, 2.1, 4.5      (41 distinct)
+```
+
+Plain English first, because that is what makes the column make sense. The
+real term in brackets, because that is what every tutorial, error message and
+colleague will call it — and there is no reason to make someone learn it
+twice.
+
+One deliberate disagreement: a float column whose values all happen to be
+whole reads as **"whole numbers"** and still reports **`(float)`**. Those two
+labels contradicting each other is the point — it is exactly the gap that
+confuses people when `3.0 == 3` is `True` but the types differ, or when a
+supposedly-integer column prints with a `.0`. `look()` adds a note when it
+spots the case rather than smoothing it over.
+
+Text reports as `string` or `object (text)` depending on your pandas version,
+since newer releases have a real string dtype. Whichever it says is what
+`df.dtypes` will actually show you.
+
+### `look()` now routes you through the actual workflow
+
+The numbered steps used to read *decide a target → look again → train*, with
+auditing mentioned in a "tip" **underneath** — after training had already been
+recommended — and cleaning not mentioned at all.
+
+So everyone went straight from `look()` to `train()`, which is precisely the
+habit this library exists to break. The steps now say:
+
+```
+1.  Decide which column you want to predict.
+2.  Check whether you can TRUST the data:   kami.audit(df, target='price')
+3.  Fix what it found:                      df = kami.clean(df)
+4.  Look again WITH the target.
+5.  Then train it.
+```
+
+You can still skip to step 5 and it will work. It just says what that costs:
+*"a model built on data you never checked is a number you cannot defend."*
+
+### The multicollinearity warning described the wrong mechanism
+
+It said the ranking's ORDER was unstable and might flip with a different seed.
+Measured on real data, that badly undersold it — dropping one of two entangled
+columns cost only **0.16 R²**, and the column that had shown **0%** importance
+jumped to **85%**.
+
+That isn't reordering, it's suppression. A tree picks one column at every
+split, so when two carry the same information the marginally better one wins
+every time and the other is left at zero. **A column showing 0% is not
+necessarily useless — it may just be standing behind its twin.**
+
+The warning now says that, distinguishes tree behaviour (winner-takes-all)
+from linear behaviour (weight split arbitrarily), and hands you the one
+experiment that settles it:
+
+```python
+kami.train(df.drop(columns=['sqft']), target='price')
+```
+
+If the score barely moves, the others were carrying the same signal all along.
+
+### Fixed
+
+- **`look()` suggested a call that raised `TypeError`.** It printed
+  `kami.clean(df, target='price')`, but `clean()` takes no `target` argument.
+  Anyone who copied that line got an error. There is now a test asserting
+  `look()` never prints it, and another that runs the entire suggested
+  workflow end to end — the cheapest guard against recommending an API that
+  has drifted.
+- Long column names are now truncated rather than only padded. A 40-character
+  name used to knock every other row of the profile out of alignment.
+- The line-width budget in `look()` is now actually enforced. It granted a
+  minimum of ten characters to the examples even when only one was free, so a
+  row with a long name and short values (`1, 2, 3`) overran without ever
+  triggering truncation.
+
 ## 0.9.0 — kami: statistical corrections
 
 **This release changes numbers you may already have written down.** Every

@@ -1818,6 +1818,43 @@ def test_look_points_at_audit_and_clean(capsys):
     assert "kami.clean(" in out
 
 
+def test_look_without_a_target_still_routes_through_audit_and_clean(capsys):
+    """The first thing anyone runs is look(df) with no target. That branch
+    used to list 'decide target -> look again -> train' and mention auditing
+    only in a tip UNDERNEATH, after training had already been suggested."""
+    kami.look(_messy_df())
+    out = " ".join(capsys.readouterr().out.split())
+    assert "kami.audit(" in out
+    assert "kami.clean(" in out
+    # Scope the ordering check to the numbered workflow. train() is also
+    # mentioned incidentally further up (the missing-values note explains that
+    # train fills blanks), and matching the first occurrence anywhere caught
+    # that instead of the step list.
+    steps = out.split("Next steps", 1)[-1]
+    assert steps.index("kami.clean(") < steps.index("kami.train(")
+
+
+def test_look_never_suggests_a_call_that_would_error(capsys):
+    """clean() takes no target argument. A suggested line that raises
+    TypeError when copied is worse than no suggestion at all."""
+    kami.look(_messy_df(), target="price")
+    out = capsys.readouterr().out
+    assert "kami.clean(df, target=" not in out
+    kami.look(_messy_df())
+    out = capsys.readouterr().out
+    assert "kami.clean(df, target=" not in out
+
+
+def test_the_suggested_workflow_actually_runs():
+    """Every command look() prints should work when pasted. Cheapest possible
+    guard against suggesting an API that has drifted."""
+    df = _messy_df()
+    kami.audit(df, target="price")
+    cleaned = kami.clean(df)
+    assert isinstance(cleaned, pd.DataFrame)
+    kami.train(cleaned, target="price", explain="silent")
+
+
 def _duplicated_df(n=200, copies=60, seed=0):
     """A clean table with rows deliberately repeated - the classic reason a
     cross-validated score comes out too good."""
@@ -1977,8 +2014,30 @@ def test_feature_importance_says_the_ranking_is_unstable(capsys):
     result = kami.train(_collinear_df(), target="price", explain="silent")
     kami.feature_importance(result, chart=False)
     out = " ".join(capsys.readouterr().out.split()).lower()
-    assert "unstable" in out
-    assert "arbitrarily" in out
+    assert "careful" in out
+    assert "move together" in out
+    assert "one group that matters" in out
+
+
+def test_the_tree_warning_says_suppressed_not_merely_reordered(capsys):
+    """Measured on real data: dropping sqft cost only 0.16 R2 and bedrooms
+    went from 0% to 85%. That is not a ranking 'flipping order' - the runner-up
+    was being zeroed out. The warning has to describe what actually happens."""
+    result = kami.train(_collinear_df(), target="price", explain="silent")
+    kami.feature_importance(result, chart=False)
+    out = " ".join(capsys.readouterr().out.split()).lower()
+    assert "picks one column at every split" in out
+    assert "not necessarily useless" in out
+
+
+def test_the_warning_hands_you_the_test_that_settles_it(capsys):
+    """A caution with no way to check it is just anxiety. Dropping the column
+    and retraining is the one experiment that answers the question."""
+    result = kami.train(_collinear_df(), target="price", explain="silent")
+    kami.feature_importance(result, chart=False)
+    out = " ".join(capsys.readouterr().out.split())
+    assert "df.drop(columns=" in out
+    assert "barely moves" in out.lower()
 
 
 def test_the_warning_says_permutation_importance_would_not_help_either(capsys):
