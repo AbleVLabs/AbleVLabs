@@ -56,7 +56,15 @@ from sklearn.metrics import (
 
 
 # --- how much does Kami explain? ---------------------------------------------
-_LEVELS = {"silent": 0, "guide": 1, "teacher": 2}
+# How much kami says. 'deep' and 'teacher' are the same level - 'teacher' came
+# first and still works, but nobody guessed the name, so 'deep' is the one the
+# output advertises. 'brief' is an alias for 'guide' for the same reason.
+#
+# The default is 'guide', and the rule for what belongs there is: findings and
+# the next command, nothing else. Anything that explains a CONCEPT rather than
+# reporting a FACT about this dataset goes to level 2, where someone can ask
+# for it. Long teaching passages printed on every run stop being read.
+_LEVELS = {"silent": 0, "brief": 1, "guide": 1, "teacher": 2, "deep": 2}
 
 
 # --- typewriter effect (optional - Kami "speaks" one character at a time) -----
@@ -122,7 +130,11 @@ def _in_jupyter() -> bool:
 def _check_explain(explain: str) -> str:
     if explain not in _LEVELS:
         raise ValueError(
-            f"explain must be one of {list(_LEVELS)}, but you passed '{explain}'."
+            f"explain must be one of {sorted(set(_LEVELS))}, but you passed "
+            f"'{explain}'.\n"
+            "   'silent' - say nothing\n"
+            "   'guide'  - findings and the next step (the default)\n"
+            "   'deep'   - the above, plus why each concept matters"
         )
     return explain
 
@@ -1076,14 +1088,21 @@ def _resolve_model(model, task, random_state, explain, target, missing,
 
     if model is None:
         name = _RECOMMENDED[task]
-        _say(
-            _wrap(
-                f"Kami: No model chosen, so I'll start you with {name} "
-                f"(a strong, forgiving default)."
-            ),
-            explain,
-            1,
-        )
+        # This used to print five paragraphs justifying RandomForest on every
+        # single run, which buried the fact that a choice was being made at
+        # all - a user reported not realising they HAD a choice. Say plainly
+        # that kami chose, name the alternative, and keep the reasoning in
+        # suggest_model() where it belongs: a function you call when you are
+        # actually deciding.
+        _say("", explain, 1)
+        _say(_wrap(
+            f"   >> You did not pick a model, so kami chose {name} for you. "
+            f"It is a good default, not the only answer.",
+            first="   ", indent="      "), explain, 1)
+        _say(f"      To choose yourself:  kami.suggest_model(df, "
+             f"target='{target}')", explain, 1)
+        _say("", explain, 1)
+
         # a plain-English reason that actually reflects THIS dataset
         reasons = []
         if n_text and n_numeric:
@@ -1099,25 +1118,15 @@ def _resolve_model(model, task, random_state, explain, target, missing,
             elif n_rows >= 50000:
                 reasons.append("your dataset is large enough for it to find rich patterns")
         reason_text = "; ".join(reasons) if reasons else "it's a dependable all-rounder"
-        verb = "predict a number" if task == "regression" else "sort rows into groups"
         _say(
             _wrap(
-                f"Why this one? Because {reason_text}. For your job ({verb}) it "
-                f"captures non-linear patterns, rarely overfits, and needs no tuning - a "
-                f"trustworthy first model. To compare it against others, try "
-                f"kami.bakeoff(df, target='{target}').",
+                f"Why this one? Because {reason_text}. It captures non-linear "
+                f"patterns, rarely overfits, and needs no tuning. Its cost: you "
+                f"cannot read WHY it predicted something.",
                 first="      ", indent="      ",
             ),
             explain,
-            1,
-        )
-        example = "LinearRegression" if task == "regression" else "LogisticRegression"
-        _say(
-            "      To use a different model, add model='...' to your call, like this:\n"
-            f"          result = kami.train(df, target='{target}', model='{example}')\n"
-            f"      Run kami.models('{task}') to see every model name you can pick.",
-            explain,
-            1,
+            2,
         )
         _say(
             _wrap(
@@ -1125,7 +1134,7 @@ def _resolve_model(model, task, random_state, explain, target, missing,
                 "data; a random forest grows many such trees on random slices and averages "
                 "them, which cancels out their individual mistakes. That averaging is why it "
                 "rarely overfits and needs little tuning.",
-                first="    ", indent="    ",
+                first="      ", indent="      ",
             ),
             explain,
             2,
@@ -1541,7 +1550,7 @@ def load(path: str, **kwargs) -> pd.DataFrame:
         f"'{os.path.basename(path)}' ({label})."
     )
     _emit("      Next step: explore it with   kami.look(df)")
-    _emit("      Messy data (quoted numbers, text dates)?  Tidy it with   df = kami.clean(df)")
+    _emit("      Messy data (quoted numbers, text dates)?  See what it needs:  kami.clean(df)")
     return _use_df(result)
 
 
@@ -1566,11 +1575,24 @@ def info() -> None:
     _emit(rule)
     _emit("EXPLORE YOUR DATA  -  get to know what you've got")
     _emit("   kami.load('file.csv')      open a file (csv, excel, json, parquet, ...)")
-    _emit("   kami.clean(df)             tidy common messes (text-numbers, dates, dupes)")
     _emit("   kami.look(df)              column-by-column detail and advice")
+    _emit("   kami.eda(df, target='X')   what patterns are in it")
     _emit("   kami.report(df)            a quick high-level summary")
     _emit("   kami.audit(df)             find problems that hurt models (missing, leakage)")
     _emit("   kami.recommend(df)         suggest which column to predict (your target)")
+    _emit("")
+    _emit(rule)
+    _emit("CLEAN YOUR DATA  -  each step is its own function, so you can see what it does")
+    _emit("   kami.clean(df)                    what needs fixing (changes nothing)")
+    _emit("   df = kami.fix_column_names(df)    'Total Sales ' -> 'total_sales'")
+    _emit("   df = kami.fix_missing_tokens(df)  'NA', '?' -> real blanks")
+    _emit("   df = kami.fix_spaces(df)          'Texas ' -> 'Texas'")
+    _emit("   df = kami.fix_case(df)            'TEXAS', 'Texas' -> 'texas'")
+    _emit("   df = kami.fix_types(df)           '$1,234' -> 1234.0, text -> dates")
+    _emit("   df = kami.drop_empty(df)          entirely blank rows and columns")
+    _emit("   df = kami.drop_duplicates(df)     repeated rows")
+    _emit("   kami.check_outliers(df)           extreme values (reports, never deletes)")
+    _emit("   df = kami.clean(df, apply=True)   all of the above in one go")
     _emit("")
     _emit(rule)
     _emit("BUILD A MODEL  -  learn the pattern in your data")
@@ -1940,27 +1962,32 @@ def roadmap() -> None:
          "duplicates, blanks, leakage, ID columns, dead columns. Reports "
          "only - nothing is changed"),
         ("5. CLEAN", "Fix what the audit found.",
-         "df = kami.clean(df)",
-         "stray spaces, 'Boston' vs 'boston', numbers stored as text, dead "
-         "columns, duplicate rows. Every change announced"),
+         "kami.clean(df)",
+         "lists ONLY the fixes your data actually needs, and names the "
+         "command for each. Changes nothing until you run them"),
         ("6. ENGINEER", "Can I build better columns?",
-         "df = kami.engineer(df, target='...', apply=True)",
+         "kami.engineer(df, target='...')",
          "splits dates apart, computes per-unit rates - and is honest that "
          "the best ideas here come from knowing your subject"),
-        ("7. TRAIN", "Can I predict it?",
-         "result = kami.train(df, target='...')",
-         "builds a model - Kami picks a safe default and explains as it goes"),
-        ("8. EVALUATE", "How good is it?",
+        ("7. CHOOSE", "Which model should I use?",
+         "kami.suggest_model(df, target='...')",
+         "three that suit YOUR data, what each costs you, and the line to "
+         "run. Trains nothing - you pick"),
+        ("8. TRAIN", "Can I predict it?",
+         "result = kami.train(df, target='...', model='...')",
+         "builds the model you chose. Leave model out and kami picks one, "
+         "but it will tell you it did"),
+        ("9. EVALUATE", "How good is it?",
          "kami.evaluate(result)",
          "the score next to what it means: your error in real units, and what "
          "you'd get by not modelling at all"),
-        ("9. EXPLAIN", "Why did it predict that?",
+        ("10. EXPLAIN", "Why did it predict that?",
          "kami.explain(result)",
          "which columns it leaned on, and how far to trust that ranking"),
-        ("10. PREDICT", "Use it.",
+        ("11. PREDICT", "Use it.",
          "kami.predict(result, new_row)",
          "run the model on brand-new data"),
-        ("11. COMPARE", "Could another model do better?",
+        ("12. COMPARE", "Could another model do better?",
          "champ = kami.bakeoff(df, target='...')",
          "races several models and keeps the winner"),
     ]
@@ -1969,6 +1996,25 @@ def roadmap() -> None:
         _emit(f"       {code}")
         _emit(_wrap(f"({why})", first="       ", indent="        "))
         _emit("")
+
+    _emit("   STEP 5 IN DETAIL - cleaning is really eight separate decisions,")
+    _emit("   and kami.clean(df) tells you which of them YOUR data needs:")
+    _emit("")
+    for code, what in [
+        ("df = kami.fix_column_names(df)", "'Total Sales ' -> 'total_sales'"),
+        ("df = kami.fix_missing_tokens(df)", "'NA', '?', 'unknown' -> real blanks"),
+        ("df = kami.fix_spaces(df)", "'Texas ' -> 'Texas'"),
+        ("df = kami.fix_case(df, style='lower')", "'TEXAS', 'Texas' -> 'texas'"),
+        ("df = kami.fix_types(df)", "'$1,234' -> 1234.0, text -> dates"),
+        ("df = kami.drop_empty(df)", "rows/columns that are entirely blank"),
+        ("df = kami.drop_duplicates(df)", "repeated rows"),
+        ("kami.check_outliers(df)", "extreme values - reports, never deletes"),
+    ]:
+        _emit(f"       {code:<38} {what}")
+    _emit("")
+    _emit("   Run them one at a time to see what each does, or all at once")
+    _emit("   with  df = kami.clean(df, apply=True).")
+    _emit("")
     _emit(_wrap(
         "You can stop anywhere - LOAD + LOOK is useful on its own, and kami "
         "never blocks you from skipping ahead. It will just tell you what "
@@ -1978,6 +2024,13 @@ def roadmap() -> None:
     _emit("")
     _emit("Stuck on a word?  kami.translate('overfitting')      "
           "New to the models?  kami.learn()")
+    _emit("")
+    _emit("Every function takes explain='deep' if you want the reasoning, or")
+    _emit("explain='silent' if you want it to stop talking:")
+    _emit("       kami.clean(df, explain='deep')")
+    _emit("")
+    _emit("And every function's arguments are listed by help():")
+    _emit("       help(kami.fix_case)      # what style= accepts, and why")
     return None
 
 
@@ -2061,16 +2114,19 @@ def look(data=_OMITTED, target: str | None = None,
         _emit("         Finds duplicates, blanks, dead columns, numbers stored as text,")
         _emit("         stray spaces, mixed capitalisation, leakage. It only reports -")
         _emit("         nothing is changed.")
-        _emit("     4.  Fix what it found:")
-        _emit("             df = kami.clean(df)")
-        _emit("         Trims spaces, unifies capitalisation ('Boston'/'boston'), converts")
-        _emit("         numbers stored as text, drops dead columns and exact duplicate rows.")
-        _emit("         Every change is announced. Keep the result - it returns a new frame.")
+        _emit("     4.  See what needs fixing:")
+        _emit("             kami.clean(df)")
+        _emit("         Lists only the fixes YOUR data needs and names the command")
+        _emit("         for each one - kami.fix_spaces(df), kami.fix_case(df) and so")
+        _emit("         on. It changes nothing, so you run them and watch what each")
+        _emit("         does. In a hurry: df = kami.clean(df, apply=True)")
         _emit("     5.  Look again WITH the target, and Kami will recommend a model:")
         _emit(f"             kami.look(df, target='{example_col}')      # <- use your own column name")
-        _emit("     6.  Then train it (Kami picks a safe default and explains as it goes):")
-        _emit(f"             result = kami.train(df, target='{example_col}')")
-        _emit("     7.  Judge it, then understand it:")
+        _emit("     6.  Choose a model - three that suit your data, and what each costs:")
+        _emit(f"             kami.suggest_model(df, target='{example_col}')")
+        _emit("     7.  Then train the one you picked:")
+        _emit(f"             result = kami.train(df, target='{example_col}', model='Ridge')")
+        _emit("     8.  Judge it, then understand it:")
         _emit("             kami.evaluate(result)     # how good is it?")
         _emit("             kami.explain(result)      # why did it predict that?")
         _emit("")
@@ -2104,7 +2160,7 @@ def look(data=_OMITTED, target: str | None = None,
             and _numeric_text_fraction(y) >= _NUMERIC_TEXT_MIN):
         _emit("      Note: these are numbers stored as text - kami.train reads them as "
               "numbers,")
-        _emit("      and df = kami.clean(df) converts them up front.")
+        _emit("      and df = kami.fix_types(df) converts them up front.")
 
     X = data.drop(columns=[target])
     id_cols = _find_id_like(X)
@@ -2131,18 +2187,20 @@ def look(data=_OMITTED, target: str | None = None,
 
     _emit("\n   Next step - check the data before you model on it:")
     _emit(f"      kami.audit(df, target='{target}')   # what's wrong with it? (reports only)")
-    _emit( "      df = kami.clean(df)                # fix what can be fixed")
+    _emit( "      kami.clean(df)                     # what needs fixing (reports only)")
     _emit(_wrap(
-        "clean() handles the mechanical things: stray spaces, 'Boston' vs 'boston', "
-        "numbers stored as text, dead columns, duplicate rows. It leaves outliers "
-        "and missing values alone on purpose - those need you to decide what the "
-        "data means.",
+        "clean() names a separate command for each fix - fix_spaces, fix_case, "
+        "fix_types and so on - so you can run them one at a time and see what "
+        "each does. It leaves outliers and missing values alone on purpose: "
+        "those need you to decide what the data means.",
         first="      ", indent="      "))
 
-    _emit("\n   Then train. Easiest is to let Kami pick the recommended model:")
-    _emit(f"      result = kami.train(df, target='{target}')")
-    _emit("\n   ...or choose a specific model by name:")
+    _emit("\n   Then pick a model. This lays out three that suit your data:")
+    _emit(f"      kami.suggest_model(df, target='{target}')")
+    _emit("\n   ...and train the one you chose:")
     _emit(f"      result = kami.train(df, target='{target}', model='{recommended}')")
+    _emit("\n   Leaving model out is fine too - kami picks one and tells you it did:")
+    _emit(f"      result = kami.train(df, target='{target}')")
     if has_missing:
         _emit("")
         _emit(_wrap(
@@ -2436,6 +2494,189 @@ def _crossval_and_report(model, X, y, task, target, explain, random_state):
     return score, rmse, np.asarray(y), np.asarray(cv_preds), folds, spread
 
 
+# Why each candidate is worth considering, and what it costs you. Written per
+# model rather than per family because "it's a tree model" is not a reason.
+_MODEL_CASE = {
+    "RandomForestRegressor": (
+        "safest first try",
+        "Finds curved and stepped patterns on its own, copes with columns on "
+        "wildly different scales, and rarely overfits even untuned.",
+        "You cannot read WHY it predicted something - only which columns it "
+        "leaned on."),
+    "RandomForestClassifier": (
+        "safest first try",
+        "Finds curved and stepped patterns on its own, copes with columns on "
+        "wildly different scales, and rarely overfits even untuned.",
+        "You cannot read WHY it predicted something - only which columns it "
+        "leaned on."),
+    "Ridge": (
+        "most explainable",
+        "Gives you one number per column that you can read straight off: "
+        "'each extra bedroom adds 12,400'. kami standardises it first, so "
+        "those numbers are comparable to each other.",
+        "Assumes the relationship is a straight line. If it isn't, this will "
+        "score badly and the coefficients will mislead you."),
+    "LogisticRegression": (
+        "most explainable",
+        "Gives you a readable weight per column and an honest probability "
+        "rather than just a label, which matters when you need a confidence "
+        "level and not a verdict.",
+        "Assumes the classes can be separated by a straight boundary."),
+    "GradientBoostingRegressor": (
+        "usually the most accurate",
+        "Builds trees one after another, each fixing the last one's mistakes. "
+        "On tabular data this is what usually wins competitions.",
+        "Slower to train, and it WILL overfit a small dataset if you let it."),
+    "GradientBoostingClassifier": (
+        "usually the most accurate",
+        "Builds trees one after another, each correcting the previous one's "
+        "errors. Typically the strongest option on tabular data.",
+        "Slower to train, and it WILL overfit a small dataset if you let it."),
+    "HistGradientBoostingRegressor": (
+        "best on large or gappy data",
+        "A faster boosting variant that handles missing values natively "
+        "instead of needing them filled in first.",
+        "Needs a decent number of rows to be worth it; overkill on small "
+        "data."),
+    "HistGradientBoostingClassifier": (
+        "best on large or gappy data",
+        "A faster boosting variant that handles missing values natively "
+        "instead of needing them filled in first.",
+        "Needs a decent number of rows to be worth it; overkill on small "
+        "data."),
+    "LinearRegression": (
+        "simplest possible",
+        "The plainest model there is: a straight line through your data. "
+        "Worth running as a sanity check - if it does as well as anything "
+        "else, your problem is genuinely simple and you should ship this.",
+        "kami will refuse to rank its coefficients unless the data is "
+        "standardised, because on raw units that ranking is meaningless."),
+    "DecisionTreeRegressor": (
+        "the one you can actually read",
+        "A single tree of yes/no questions. You can print it and follow the "
+        "path a prediction took, which no other model here lets you do.",
+        "On its own it overfits badly - it is the teaching model, rarely the "
+        "shipping one."),
+    "DecisionTreeClassifier": (
+        "the one you can actually read",
+        "A single tree of yes/no questions. You can print it and follow the "
+        "exact path any prediction took.",
+        "On its own it overfits badly - it is the teaching model, rarely the "
+        "shipping one."),
+}
+
+
+def _stars(n: int) -> str:
+    return "*" * n + "-" * (5 - n)
+
+
+def suggest_model(data=_OMITTED, target: str | None = None,
+                  task: str | None = None, explain: str = "guide") -> list:
+    """Which model should I use? Ranks the candidates that suit YOUR data.
+
+    Trains nothing and picks nothing. It lays out three options with the reason
+    each one fits, what each costs you, and the exact line to run - then you
+    choose. Returns the model names as a list.
+
+    Example:  kami.suggest_model(df, target='price')
+    """
+    df = _resolve_df(data, "kami.suggest_model")
+    _require_dataframe(df, "kami.suggest_model")
+    explain = _check_explain(explain)
+
+    if target is None:
+        raise ValueError(
+            "kami.suggest_model needs to know what you're predicting.\n"
+            "       kami.suggest_model(df, target='price')\n"
+            "   Not sure which column? Run kami.recommend(df) first.")
+    if target not in df.columns:
+        raise ValueError(
+            f"'{target}' isn't a column in your data.\n"
+            f"   Your columns are: {list(df.columns)}")
+
+    y = df[target]
+    task = _detect_task(y, task)
+    X = df.drop(columns=[target])
+    n_rows = len(df)
+    n_num = int(X.select_dtypes(include="number").shape[1])
+    n_text = int(X.shape[1] - n_num)
+    missing = float(X.isna().to_numpy().mean()) if X.shape[1] else 0.0
+
+    kind = "a number, so this is regression" if task == "regression" \
+        else "categories, so this is classification"
+    _say("", explain, 1)
+    _say(f"   WHICH MODEL?  -  predicting '{target}' ({kind})", explain, 1)
+    _say("   " + "=" * 62, explain, 1)
+    _say(f"   Your data:  {n_rows:,} rows,  {n_num} number column(s),  "
+         f"{n_text} text column(s),  {missing:.0%} missing", explain, 1)
+    _say("", explain, 1)
+
+    # Pick three that genuinely suit this dataset, in preference order.
+    if task == "regression":
+        forest, boost, hist = ("RandomForestRegressor",
+                               "GradientBoostingRegressor",
+                               "HistGradientBoostingRegressor")
+        linear, tree = "Ridge", "DecisionTreeRegressor"
+    else:
+        forest, boost, hist = ("RandomForestClassifier",
+                               "GradientBoostingClassifier",
+                               "HistGradientBoostingClassifier")
+        linear, tree = "LogisticRegression", "DecisionTreeClassifier"
+
+    picks = [forest, linear]
+    if missing > 0.05 and n_rows >= 1000:
+        picks.append(hist)
+    elif n_rows < 200:
+        picks.append(tree)
+    else:
+        picks.append(boost)
+
+    _say(_wrap("   Three that fit your data. Kami is not choosing for you - "
+               "which of these is 'best' depends on whether you need accuracy "
+               "or an explanation, and only you know that.",
+               first="   ", indent="   "), explain, 1)
+    _say("", explain, 1)
+
+    for i, name in enumerate(picks, 1):
+        headline, why, cost = _MODEL_CASE.get(
+            name, ("worth a try", "A solid general-purpose choice.", ""))
+        label = "Ridge" if name == "Ridge" else name
+        readable = _bakeoff_interpretability(name)
+        _say(f"   {i}. {label:<32}{headline}", explain, 1)
+        _say(_wrap(f"      {why}", first="      ", indent="      "), explain, 1)
+        if cost:
+            _say(_wrap(f"      Costs you:  {cost}",
+                       first="      ", indent="                  "), explain, 1)
+        _say(f"      Readability:  {_stars(readable)}  ({readable}/5)", explain, 1)
+        _say("", explain, 1)
+        _say(f"         result = kami.train(df, target='{target}', "
+             f"model='{label}')", explain, 1)
+        _say("", explain, 1)
+
+    _say("   " + "-" * 62, explain, 1)
+    if n_rows < 200:
+        _say(_wrap(f"   A note on your {n_rows} rows: that is small. Complex "
+                   f"models memorise small datasets rather than learning from "
+                   f"them, so the simpler options above are likelier to hold "
+                   f"up on data they have not seen.",
+                   first="   ", indent="   "), explain, 1)
+        _say("", explain, 1)
+    if n_text and task:
+        _say(_wrap(f"   Your {n_text} text column(s) get converted to numbers "
+                   f"automatically before training - kami reports how when it "
+                   f"runs.", first="   ", indent="   "), explain, 2)
+        _say("", explain, 2)
+
+    _say(_wrap("   Still not sure? Don't guess - measure. This trains every "
+               "model and ranks them on your actual data:",
+               first="   ", indent="   "), explain, 1)
+    _say(f"       kami.bakeoff(df, target='{target}')", explain, 1)
+    _say("", explain, 1)
+    _say(f"   Every option:  kami.models('{task}')", explain, 1)
+    _say("", explain, 1)
+    return picks
+
+
 def train(
     data=_OMITTED,
     target: str = None,
@@ -2495,8 +2736,8 @@ def train(
         data = data.copy()
         data[target] = y
         _say(_wrap(f"Kami: Reading '{target}' as a number - it was stored as text "
-                   f"(like '{example}'). Tip: df = kami.clean(df) does this up front.",
-                   first="", indent="      "), explain, 1)
+                   f"(like '{example}'). Tip: df = kami.fix_types(df) does this "
+                   f"up front.", first="", indent="      "), explain, 1)
     # a blank (or infinite) target can't be learned from - drop those rows
     if pd.api.types.is_numeric_dtype(y):
         y = y.replace([np.inf, -np.inf], np.nan)
@@ -3037,9 +3278,9 @@ def hist(data: pd.DataFrame, column: str, bins: int = 20, save: str = None,
     plt = _get_plt()
     fig, ax = plt.subplots(figsize=(7, 5))
     ax.hist(data[column].dropna(), bins=bins, edgecolor="white")
-    ax.set_xlabel(column)
-    ax.set_ylabel("count")
-    ax.set_title(f"Distribution of {column}")
+    ax.set_xlabel(f"{column}  (value, split into {bins} bins)")
+    ax.set_ylabel("number of rows in that bin")
+    ax.set_title(f"Distribution of '{column}'")
     _finish_plot(fig, plt, save)
 
 
@@ -3069,13 +3310,17 @@ def bar(data: pd.DataFrame, x: str, y: str = None, save: str = None,
     plt = _get_plt()
     if y is None:
         counts = data[x].value_counts().head(20)
-        heights, labels, ylab, title = counts.values, counts.index, "count", f"Count by {x}"
+        heights, labels = counts.values, counts.index
+        ylab = "number of rows with that value"
+        title = f"How many rows in each '{x}'"
     else:
         means = data.groupby(x)[y].mean().sort_values(ascending=False).head(20)
-        heights, labels, ylab, title = means.values, means.index, f"average {y}", f"Average {y} by {x}"
+        heights, labels = means.values, means.index
+        ylab = f"average '{y}' for that group"
+        title = f"Average '{y}' by '{x}'"
     fig, ax = plt.subplots(figsize=(8, 5))
     ax.bar([str(v) for v in labels], heights, edgecolor="white")
-    ax.set_xlabel(x)
+    ax.set_xlabel(f"{x}  (one bar per category)")
     ax.set_ylabel(ylab)
     ax.set_title(title)
     if len(labels) > 6:
@@ -4018,26 +4263,56 @@ def quickplot(data: pd.DataFrame, max_panels: int = 6, save: str = None) -> None
         f"Kami: Quick look at {len(data):,} rows - showing {len(panels)} of your "
         f"{data.shape[1]} columns ({len(num_cols)} numeric, {len(text_cols)} text)."))
 
+    # How to READ these, printed before the window opens. A chart with no
+    # axis labels is a picture, not information - a user reported getting a
+    # screenful of plots and having no idea what x or y meant on any of them.
+    n_hist = sum(1 for k, _ in panels if k == "hist")
+    n_bar = len(panels) - n_hist
+    _emit("")
+    _emit("   HOW TO READ THESE")
+    _emit("   " + "-" * 62)
+    if n_hist:
+        _emit(_wrap(
+            "   Histogram (number columns): the x-axis is the VALUE of that "
+            "column, split into bins. The y-axis is HOW MANY ROWS fell into "
+            "each bin. One tall bar on the left with a long tail right means "
+            "most rows are small and a few are huge - a skew, which is worth "
+            "knowing before you model.", first="   ", indent="   "))
+        _emit("")
+    if n_bar:
+        _emit(_wrap(
+            "   Bar chart (text columns): each bar is one category, and its "
+            "height is HOW MANY ROWS have that value. Bars of wildly "
+            "different heights mean an imbalanced column. Two bars that look "
+            "like the same word are a case or spacing problem - run "
+            "kami.clean(df).", first="   ", indent="   "))
+        _emit("")
+
     n = len(panels)
     ncols = 1 if n == 1 else (2 if n <= 4 else 3)
     nrows = (n + ncols - 1) // ncols
     plt = _get_plt()
-    fig, axes = plt.subplots(nrows, ncols, figsize=(5 * ncols, 3.2 * nrows))
+    fig, axes = plt.subplots(nrows, ncols, figsize=(5.4 * ncols, 3.8 * nrows))
     axes = np.atleast_1d(axes).ravel()
     for ax, (kind, col) in zip(axes, panels):
         if kind == "hist":
             vals = data[col].dropna()
             bins = min(30, max(5, int(np.sqrt(max(len(vals), 1)))))
             ax.hist(vals, bins=bins, edgecolor="white")
-            ax.set_title(f"{col} (distribution)")
+            ax.set_title(f"Distribution of '{col}'", fontsize=10)
+            ax.set_xlabel(f"{col}  (value)", fontsize=9)
+            ax.set_ylabel("number of rows", fontsize=9)
         else:
             counts = data[col].value_counts().head(8)
             ax.bar([str(i) for i in counts.index], counts.values, edgecolor="white")
-            ax.set_title(f"{col} (counts)")
-            ax.tick_params(axis="x", rotation=45)
+            shown = min(8, int(data[col].nunique()))
+            ax.set_title(f"Most common values in '{col}'", fontsize=10)
+            ax.set_xlabel(f"{col}  (top {shown} categories)", fontsize=9)
+            ax.set_ylabel("number of rows", fontsize=9)
+            ax.tick_params(axis="x", rotation=45, labelsize=8)
     for ax in axes[n:]:
         ax.axis("off")
-    fig.suptitle("Quick look at your data")
+    fig.suptitle(f"Quick look at your data  -  {len(data):,} rows", fontsize=12)
     fig.tight_layout()
     _finish_plot(fig, plt, save)
     return None
@@ -4062,7 +4337,8 @@ def suggest_charts(data: pd.DataFrame) -> None:
     if not (num or cat or dates):
         raise ValueError(
             "I couldn't find numeric, category, or date columns to chart. "
-            "kami.clean(df) sometimes helps if columns came in as the wrong type."
+            "df = kami.fix_types(df) often helps - it converts columns that "
+            "came in as the wrong type."
         )
 
     _emit(_wrap(f"Kami: Chart ideas for your data ({len(num)} numeric, "
@@ -4142,7 +4418,13 @@ def heatmap(data: pd.DataFrame, save: str = None, notes: bool = True) -> None:
     im = ax.imshow(corr.values, cmap="coolwarm", vmin=-1, vmax=1)
     ax.set_xticks(range(len(corr)), list(corr.columns), rotation=45, ha="right")
     ax.set_yticks(range(len(corr)), list(corr.columns))
-    ax.set_title("Correlation between numeric columns")
+    # Both axes list the SAME columns - the single most confusing thing about a
+    # heatmap the first time you meet one. Say it on the axes themselves.
+    ax.set_xlabel("every numeric column", fontsize=9)
+    ax.set_ylabel("every numeric column (the same list)", fontsize=9)
+    ax.set_title("How strongly each PAIR of columns moves together\n"
+                 "each square = one pair;  +1 rise together,  -1 opposite,  "
+                 "0 unrelated", fontsize=10)
     if len(corr) <= 12:
         for i in range(len(corr)):
             for j in range(len(corr)):
@@ -4516,19 +4798,683 @@ def report(data: pd.DataFrame) -> None:
 
 
 # ======================================================================
-# DATA CLEANING  -  kami.clean(df)
-# Tidy up the common messes in a freshly-loaded dataset (text that's really
-# numbers, dates stored as text, stray spaces, empty/duplicate rows), and
-# explain every fix. Returns a cleaned copy:  df = kami.clean(df)
+# THE CLEANING TOOLKIT
+#
+# Cleaning is not one action, it is eight or nine separate decisions, and
+# which of them apply depends entirely on the dataset in front of you. A
+# single clean() that does all of them at once is convenient and teaches
+# nothing: you cannot see what changed, you cannot undo one piece, and you
+# never learn the names of the operations you'll be asked about in an
+# interview.
+#
+# So every step is its own function. Each one:
+#   - says what it is about to do, in plain English
+#   - says WHY that step exists at all
+#   - shows before -> after, so the effect is visible
+#   - returns a COPY, so your original is never damaged
+#
+# Order matters, and the order below is the conventional one. Column names
+# first (everything else refers to them), then placeholder text -> real
+# blanks (so emptiness is countable), then spaces and case (so values that
+# are secretly identical become identical), THEN duplicates - because two
+# rows reading 'Texas ' and 'texas' are not duplicates until you have fixed
+# the spaces and the case. Dropping duplicates first would miss them.
 # ======================================================================
 
-def clean(data: pd.DataFrame, explain: str = "guide") -> pd.DataFrame:
-    """Tidy up the most common messes in a dataset, explaining each fix as it goes.
 
-    Fixes: text columns that are really numbers, date columns stored as text,
-    stray spaces, completely empty columns/rows, and exact duplicate rows.
-    Nothing is changed silently - every fix is announced. Returns a cleaned COPY,
-    so keep it:  df = kami.clean(df).  Example:  df = kami.clean(df)
+def _clean_intro(title: str, what: str, why: str, explain: str) -> None:
+    """Consistent header for every cleaning step: what, then why."""
+    _say("", explain, 1)
+    _say(f"   {title}", explain, 1)
+    _say("   " + "=" * 62, explain, 1)
+    _say(_wrap(f"   What this does:  {what}", first="   ", indent="                    "),
+         explain, 1)
+    _say("", explain, 1)
+    _say(_wrap(f"   Why it matters:  {why}", first="   ", indent="                    "),
+         explain, 1)
+    _say("", explain, 1)
+
+
+def _clean_outro(changed: str, nxt, explain: str) -> None:
+    """Consistent footer: what actually changed, and where to go next."""
+    _say("", explain, 1)
+    _say(f"   {changed}", explain, 1)
+    if nxt:
+        _say("", explain, 1)
+        lines = [nxt] if isinstance(nxt, str) else list(nxt)
+        for i, line in enumerate(lines):
+            _say(("   Next:  " if i == 0 else "          ") + line, explain, 1)
+    _say("", explain, 1)
+
+
+def _is_text_series(s: pd.Series) -> bool:
+    """True if this column holds text - on ANY pandas version.
+
+    pandas has had three spellings for a text column: plain `object` (classic),
+    the `string` extension dtype (1.0+), and the new `str` dtype that pandas
+    3.0 gives you straight out of read_csv. Checking for only some of them is a
+    silent failure, not a loud one: every cleaning step skips the column, finds
+    nothing to fix, and cheerfully reports that your data was already tidy.
+    That is exactly what happened here, twice, because the check was written
+    from memory instead of against a real frame.
+
+    Written as an exclusion rather than a whitelist so a fourth spelling
+    doesn't reintroduce the same bug.
+    """
+    if isinstance(s.dtype, pd.CategoricalDtype):
+        return False
+    if (pd.api.types.is_numeric_dtype(s) or pd.api.types.is_bool_dtype(s)
+            or pd.api.types.is_datetime64_any_dtype(s)
+            or pd.api.types.is_timedelta64_dtype(s)):
+        return False
+    return True
+
+
+def _pick_columns(df: pd.DataFrame, columns, func: str, text_only: bool = True):
+    """Resolve a user's `columns=` argument, or default to every text column.
+
+    Passing one name as a plain string is the commonest thing a beginner does,
+    so it is accepted rather than punished.
+    """
+    if columns is not None:
+        if isinstance(columns, str):
+            columns = [columns]
+        columns = list(columns)
+        missing = [c for c in columns if c not in df.columns]
+        if missing:
+            raise ValueError(
+                f"{func}: these column(s) aren't in your data: {missing}\n"
+                f"   Your columns are: {list(df.columns)}"
+            )
+        return columns
+    if not text_only:
+        return list(df.columns)
+    return [c for c in df.columns if _is_text_series(df[c])]
+
+
+def fix_column_names(data: pd.DataFrame, style: str = "snake",
+                     explain: str = "guide") -> pd.DataFrame:
+    """Tidy the COLUMN NAMES (not the data): trim spaces, standardise, de-duplicate.
+
+    style='snake' (default) -> 'Total Sales ' becomes 'total_sales'
+    style='trim'            -> only removes leading/trailing spaces
+    style='lower'           -> lowercase, spaces kept
+
+    Example:  df = kami.fix_column_names(df)
+    """
+    _require_dataframe(data, "kami.fix_column_names")
+    explain = _check_explain(explain)
+    if style not in ("snake", "trim", "lower"):
+        raise ValueError(
+            f"style must be 'snake', 'trim' or 'lower', but you passed '{style}'.\n"
+            "   'snake' -> total_sales   'trim' -> removes spaces only   "
+            "'lower' -> lowercase")
+    df = data.copy()
+
+    _clean_intro(
+        "FIX COLUMN NAMES",
+        f"rewrites your column names in '{style}' style and makes any "
+        f"repeated name unique.",
+        "A name with a stray space or a capital is a name you will mistype. "
+        "df['Total Sales '] and df['Total Sales'] are different columns to "
+        "Python, and the error you get says only 'KeyError', which tells you "
+        "nothing. snake_case is the convention in Python data work because it "
+        "never needs quoting or shift-key guessing.",
+        explain)
+
+    def one(name: str) -> str:
+        n = str(name).strip()
+        if style == "trim":
+            return n
+        if style == "lower":
+            return n.lower()
+        n = re.sub(r"[^\w\s]", "", n)          # drop punctuation
+        n = re.sub(r"\s+", "_", n.strip())     # spaces -> underscores
+        n = re.sub(r"_+", "_", n)              # collapse runs
+        return n.lower().strip("_")
+
+    new = [one(c) for c in df.columns]
+
+    # Make repeats unique. Two columns with the same name is a genuine trap:
+    # df['dup'] silently returns a DataFrame instead of a Series.
+    seen, out, renamed_dupes = {}, [], 0
+    for n in new:
+        if n in seen:
+            seen[n] += 1
+            out.append(f"{n}_{seen[n]}")
+            renamed_dupes += 1
+        else:
+            seen[n] = 1
+            out.append(n)
+
+    changes = [(a, b) for a, b in zip(df.columns, out) if str(a) != b]
+    df.columns = out
+
+    if changes:
+        width = min(34, max(len(str(a)) for a, _ in changes))
+        for a, b in changes[:20]:
+            _say(f"      {str(a)[:width]:<{width}}  ->  {b}", explain, 1)
+        if len(changes) > 20:
+            _say(f"      ... and {len(changes) - 20} more", explain, 1)
+    if renamed_dupes:
+        _say("", explain, 1)
+        _say(_wrap(f"   {renamed_dupes} name(s) were repeated and got a number "
+                   f"added. Worth knowing why that matters: with two columns "
+                   f"both called 'dup', df['dup'] hands you BOTH of them as a "
+                   f"table instead of one column, and every later step "
+                   f"misbehaves in a way that's hard to trace.",
+                   first="   ", indent="   "), explain, 1)
+
+    _clean_outro(
+        f"Renamed {len(changes)} of {len(out)} column(s)."
+        if changes else "No column names needed changing.",
+        "df = kami.fix_missing_tokens(df)   - turn 'NA' and '?' into real blanks",
+        explain)
+    return df
+
+
+def fix_missing_tokens(data: pd.DataFrame, columns=None, extra=None,
+                       explain: str = "guide") -> pd.DataFrame:
+    """Turn placeholder text ('NA', 'null', '?', '-', 'unknown') into real blanks.
+
+    extra=['n.v.t.', 'geen']  adds your own placeholders to the list.
+
+    Example:  df = kami.fix_missing_tokens(df)
+    """
+    _require_dataframe(data, "kami.fix_missing_tokens")
+    explain = _check_explain(explain)
+    df = data.copy()
+    cols = _pick_columns(df, columns, "kami.fix_missing_tokens")
+
+    tokens = set(_NULL_TOKENS)
+    if extra:
+        if isinstance(extra, str):
+            extra = [extra]
+        tokens |= {str(t).strip().lower() for t in extra}
+
+    _clean_intro(
+        "FIX MISSING TOKENS",
+        f"finds text like 'NA', 'null', '?', '-' and 'unknown' in "
+        f"{len(cols)} column(s) and replaces it with a real blank.",
+        "Missing data written as the word 'NA' is not missing to a computer, "
+        "it is the two-letter string 'NA'. It survives every count, it makes "
+        "a number column stay text, and df.isna() reports zero missing values "
+        "in a column that is full of holes. You cannot fix a problem you "
+        "cannot count.",
+        explain)
+
+    total, per_col = 0, []
+    for col in cols:
+        s = df[col]
+        if not _is_text_series(s):
+            continue
+        hit = s.map(lambda x: isinstance(x, str) and x.strip().lower() in tokens)
+        n = int(hit.sum())
+        if n:
+            df[col] = s.mask(hit, np.nan)
+            per_col.append((col, n))
+            total += n
+
+    for col, n in per_col[:15]:
+        was = int(data[col].isna().sum())
+        now = int(df[col].isna().sum())
+        _say(f"      {str(col)[:30]:<30}  {n:>6,} placeholder(s)   "
+             f"blanks {was:,} -> {now:,}", explain, 1)
+    if len(per_col) > 15:
+        _say(f"      ... and {len(per_col) - 15} more column(s)", explain, 1)
+
+    _clean_outro(
+        f"Converted {total:,} placeholder value(s) across {len(per_col)} column(s)."
+        if total else "No placeholder text found - your blanks were already real blanks.",
+        "df = kami.fix_spaces(df)   - remove stray spaces around text",
+        explain)
+    return df
+
+
+def fix_spaces(data: pd.DataFrame, columns=None, collapse: bool = True,
+               explain: str = "guide") -> pd.DataFrame:
+    """Remove stray spaces from text values: around the edges, and (optionally) inside.
+
+    collapse=True (default) also turns runs of spaces into one: 'New   York' -> 'New York'.
+
+    Example:  df = kami.fix_spaces(df)
+    """
+    _require_dataframe(data, "kami.fix_spaces")
+    explain = _check_explain(explain)
+    df = data.copy()
+    cols = _pick_columns(df, columns, "kami.fix_spaces")
+
+    _clean_intro(
+        "FIX SPACES",
+        f"trims spaces from the start and end of every text value in "
+        f"{len(cols)} column(s)"
+        + (", and collapses runs of spaces inside them." if collapse else "."),
+        "'Texas ' and 'Texas' look identical on screen and are two different "
+        "values to a computer. This is the single most common reason a count "
+        "comes out wrong, a join silently drops rows, or a category appears "
+        "twice in a chart. Nobody ever spots it by eye.",
+        explain)
+
+    def one(x):
+        if not isinstance(x, str):
+            return x
+        return re.sub(r"\s+", " ", x).strip() if collapse else x.strip()
+
+    total, per_col = 0, []
+    for col in cols:
+        s = df[col]
+        if not _is_text_series(s):
+            continue
+        fixed = s.map(one)
+        n = int((fixed.ne(s) & s.notna()).sum())
+        if n:
+            before = int(s.dropna().nunique())
+            df[col] = fixed
+            after = int(fixed.dropna().nunique())
+            per_col.append((col, n, before, after))
+            total += n
+
+    for col, n, before, after in per_col[:15]:
+        note = f"   distinct {before:,} -> {after:,}" if after < before else ""
+        _say(f"      {str(col)[:30]:<30}  {n:>6,} value(s) trimmed{note}",
+             explain, 1)
+    if len(per_col) > 15:
+        _say(f"      ... and {len(per_col) - 15} more column(s)", explain, 1)
+
+    collapsed = sum(1 for _, _, b, a in per_col if a < b)
+    if collapsed:
+        _say("", explain, 1)
+        _say(_wrap(f"   Notice the 'distinct' counts falling in {collapsed} "
+                   f"column(s). Those are values that were always the same "
+                   f"thing and were being counted separately. That is the "
+                   f"whole point of this step.",
+                   first="   ", indent="   "), explain, 1)
+
+    _clean_outro(
+        f"Trimmed {total:,} value(s) across {len(per_col)} column(s)."
+        if total else "No stray spaces found.",
+        "df = kami.fix_case(df)   - make 'Texas' and 'TEXAS' the same value",
+        explain)
+    return df
+
+
+def fix_case(data: pd.DataFrame, columns=None, style: str = "lower",
+             explain: str = "guide") -> pd.DataFrame:
+    """Put text into one consistent case, so 'Texas', 'texas' and 'TEXAS' become one value.
+
+    style='lower' (default) - best for matching, grouping and joining
+    style='title'           - 'new york' -> 'New York', best for labels people read
+    style='upper'           - shouty, but conventional for codes: 'TX', 'USD'
+
+    Example:  df = kami.fix_case(df, style='lower')
+    """
+    _require_dataframe(data, "kami.fix_case")
+    explain = _check_explain(explain)
+    if style not in ("lower", "upper", "title"):
+        raise ValueError(
+            f"style must be 'lower', 'upper' or 'title', but you passed '{style}'.\n"
+            "   'lower' is the usual choice for matching and grouping;\n"
+            "   'title' for names people will read; 'upper' for codes like 'TX'.")
+    df = data.copy()
+    cols = _pick_columns(df, columns, "kami.fix_case")
+
+    _clean_intro(
+        "FIX CASE",
+        f"rewrites text in {len(cols)} column(s) as {style}case.",
+        "Capitalisation is invisible to a human reading a chart and decisive "
+        "to a computer doing the counting. 'Texas', 'texas' and 'TEXAS' are "
+        "three separate categories, so your model learns three weak patterns "
+        "instead of one strong one, and your bar chart shows three bars for "
+        "one state.",
+        explain)
+
+    if style == "lower":
+        _say(_wrap("   Why lowercase rather than Title Case? Because this is a "
+                   "MATCHING job, not a display job. Lowercase is the safest "
+                   "common denominator - 'McDonald' and 'MACDONALD' both "
+                   "survive it intact, whereas .title() would turn the first "
+                   "into 'Mcdonald' and quietly corrupt the name. Fix case "
+                   "for matching now; format for display at the very end.",
+                   first="   ", indent="   "), explain, 2)
+        _say("", explain, 2)
+
+    fn = {"lower": str.lower, "upper": str.upper, "title": str.title}[style]
+    total, per_col = 0, []
+    for col in cols:
+        s = df[col]
+        if not _is_text_series(s):
+            continue
+        fixed = s.map(lambda x: fn(x) if isinstance(x, str) else x)
+        n = int((fixed.ne(s) & s.notna()).sum())
+        if n:
+            before = int(s.dropna().nunique())
+            df[col] = fixed
+            after = int(fixed.dropna().nunique())
+            per_col.append((col, n, before, after))
+            total += n
+
+    merged = 0
+    for col, n, before, after in per_col[:15]:
+        note = f"   distinct {before:,} -> {after:,}" if after < before else ""
+        merged += before - after
+        _say(f"      {str(col)[:30]:<30}  {n:>6,} value(s) changed{note}",
+             explain, 1)
+    if len(per_col) > 15:
+        _say(f"      ... and {len(per_col) - 15} more column(s)", explain, 1)
+
+    if merged > 0:
+        _say("", explain, 1)
+        _say(_wrap(f"   {merged} duplicate categor(ies) just merged into one. "
+                   f"Those were the same thing typed differently, and every "
+                   f"count you took before now was wrong by that much.",
+                   first="   ", indent="   "), explain, 1)
+
+    _clean_outro(
+        f"Changed {total:,} value(s) across {len(per_col)} column(s)."
+        if total else "Text was already consistently cased.",
+        "df = kami.fix_types(df)   - convert text that's really numbers or dates",
+        explain)
+    return df
+
+
+def fix_types(data: pd.DataFrame, columns=None,
+              explain: str = "guide") -> pd.DataFrame:
+    """Convert columns stored as text into what they really are: numbers, or dates.
+
+    Handles '$1,234.50', '45%', '(200)' as negative, and dates in most formats.
+    Only converts when nearly every value parses, so it won't wreck a real text column.
+
+    Example:  df = kami.fix_types(df)
+    """
+    _require_dataframe(data, "kami.fix_types")
+    explain = _check_explain(explain)
+    df = data.copy()
+    cols = _pick_columns(df, columns, "kami.fix_types")
+
+    _clean_intro(
+        "FIX TYPES",
+        f"checks {len(cols)} text column(s) and converts the ones that are "
+        f"really numbers or really dates.",
+        "A price stored as '$1,234.50' is text, so you cannot add it, average "
+        "it, or model with it - and sorting it puts '$9' after '$10'. Same "
+        "for dates: as text you cannot ask for 'last 30 days' or pull the "
+        "month out. The type IS the capability.",
+        explain)
+
+    to_num, to_date, refused = [], [], []
+    for col in cols:
+        s = df[col]
+        if (pd.api.types.is_numeric_dtype(s) or pd.api.types.is_bool_dtype(s)
+                or pd.api.types.is_datetime64_any_dtype(s)):
+            continue
+        non_null = int(s.notna().sum())
+        if non_null == 0:
+            continue
+        frac = _numeric_text_fraction(s)
+        if frac >= _NUMERIC_TEXT_MIN:
+            as_num = _coerce_numeric_text(s)
+            if int(as_num.notna().sum()) >= _NUMERIC_TEXT_MIN * non_null:
+                df[col] = as_num
+                to_num.append((col, str(as_num.dtype)))
+                continue
+        elif frac >= 0.5:
+            refused.append((col, "number", frac))
+        name = str(col).lower()
+        hint = any(k in name for k in ("date", "time", "_at", "timestamp"))
+        sample = s.dropna()
+        if len(sample) > 1000:
+            sample = sample.sample(1000, random_state=0)
+        rate = float(_safe_to_datetime(sample).notna().mean()) if len(sample) else 0.0
+        if hint or rate >= 0.9:
+            as_date = _safe_to_datetime(s)
+            parsed = int(as_date.notna().sum())
+            if parsed >= 0.9 * non_null and (hint or parsed == non_null):
+                df[col] = as_date
+                to_date.append(col)
+            elif rate >= 0.5:
+                refused.append((col, "date", rate))
+
+    for col, dt in to_num:
+        _say(f"      {str(col)[:30]:<30}  text  ->  {dt}", explain, 1)
+    for col in to_date:
+        _say(f"      {str(col)[:30]:<30}  text  ->  datetime64[ns]", explain, 1)
+
+    if refused:
+        _say("", explain, 1)
+        _say(_wrap("   Left alone on purpose - these look part-numeric but "
+                   "not enough of the values parse, and a conversion here "
+                   "would turn the rest into blanks. Silently destroying data "
+                   "is worse than leaving it messy:",
+                   first="   ", indent="   "), explain, 1)
+        for col, kind, frac in refused[:8]:
+            _say(f"      {str(col)[:30]:<30}  only {frac:.0%} look like a "
+                 f"{kind}", explain, 1)
+        _say(_wrap("   If you're sure, convert it yourself and see what "
+                   "breaks:  df['col'] = pd.to_numeric(df['col'], "
+                   "errors='coerce')", first="   ", indent="   "), explain, 1)
+
+    n = len(to_num) + len(to_date)
+    _clean_outro(
+        f"Converted {n} column(s): {len(to_num)} to numbers, {len(to_date)} to dates."
+        if n else "No text columns needed converting.",
+        "df = kami.drop_empty(df)   - remove rows and columns that are entirely blank",
+        explain)
+    return df
+
+
+def drop_empty(data: pd.DataFrame, what: str = "both", explain: str = "guide") -> pd.DataFrame:
+    """Remove rows and/or columns that are ENTIRELY blank.
+
+    what='both' (default) | 'rows' | 'columns'
+    Only removes the completely empty ones - a row with one value survives.
+
+    Example:  df = kami.drop_empty(df)
+    """
+    _require_dataframe(data, "kami.drop_empty")
+    explain = _check_explain(explain)
+    if what not in ("both", "rows", "columns"):
+        raise ValueError(
+            f"what must be 'both', 'rows' or 'columns', but you passed '{what}'.")
+    df = data.copy()
+    start = df.shape
+
+    _clean_intro(
+        "DROP EMPTY",
+        f"removes {'rows and columns' if what == 'both' else what} where "
+        f"EVERY value is blank.",
+        "A completely empty column carries no information but still gets fed "
+        "to your model, encoded, and charted. Completely empty rows are "
+        "usually spreadsheet artefacts - a stray return at the bottom of the "
+        "file. Note the word 'completely': a row with even one real value is "
+        "kept, because deciding what to do about partial gaps is a separate "
+        "and much bigger question.",
+        explain)
+
+    if what in ("both", "columns"):
+        empty_cols = [c for c in df.columns if df[c].isna().all()]
+        if empty_cols:
+            df = df.drop(columns=empty_cols)
+            _say(f"      Dropped {len(empty_cols)} empty column(s): "
+                 f"{empty_cols[:8]}", explain, 1)
+    if what in ("both", "rows"):
+        before = len(df)
+        df = df.dropna(how="all")
+        if before - len(df):
+            _say(f"      Dropped {before - len(df):,} empty row(s).", explain, 1)
+
+    _say("", explain, 1)
+    _say(_wrap("   This does NOT touch partly-missing data. For that, run "
+               "kami.audit(df) - it reports how much is missing per column "
+               "and what your options are, because filling a gap and dropping "
+               "the row are very different decisions with different costs.",
+               first="   ", indent="   "), explain, 1)
+
+    _clean_outro(
+        f"{start[0]:,} rows x {start[1]} columns  ->  "
+        f"{df.shape[0]:,} rows x {df.shape[1]} columns",
+        "df = kami.drop_duplicates(df)   - remove repeated rows",
+        explain)
+    return df.reset_index(drop=True)
+
+
+def drop_duplicates(data: pd.DataFrame, subset=None, keep: str = "first",
+                    explain: str = "guide") -> pd.DataFrame:
+    """Remove repeated rows.
+
+    subset=['email'] treats rows as duplicates when just those columns match -
+    useful when a record has a timestamp that differs but the row is the same thing.
+
+    Example:  df = kami.drop_duplicates(df)
+    """
+    _require_dataframe(data, "kami.drop_duplicates")
+    explain = _check_explain(explain)
+    df = data.copy()
+    cols = None
+    if subset is not None:
+        cols = _pick_columns(df, subset, "kami.drop_duplicates", text_only=False)
+
+    _clean_intro(
+        "DROP DUPLICATES",
+        "removes rows that are exact copies"
+        + (f" when looking only at {cols}." if cols else " across every column."),
+        "A duplicated row is counted twice in every total and every average, "
+        "so it quietly biases your numbers toward whatever it says. In "
+        "modelling it is worse than that: the same row can land in both the "
+        "training and the testing half, so the model is graded on an answer "
+        "it was shown. The score comes out high and means nothing.",
+        explain)
+
+    before = len(df)
+    n_dupes = int(df.duplicated(subset=cols).sum())
+
+    if n_dupes and explain != "silent":
+        dupe_rows = df[df.duplicated(subset=cols, keep=False)]
+        _say(f"      {n_dupes:,} duplicate row(s) of {before:,} "
+             f"({n_dupes / max(before, 1):.1%}). An example pair:", explain, 1)
+        _say("", explain, 1)
+        try:
+            key = cols or list(df.columns)
+            first_group = dupe_rows.groupby(key, dropna=False).head(2).head(2)
+            for line in first_group.to_string(max_cols=8).splitlines():
+                _say(f"      {line}", explain, 1)
+        except Exception:                                        # noqa: BLE001
+            pass
+
+    df = df.drop_duplicates(subset=cols, keep=keep).reset_index(drop=True)
+
+    if not cols:
+        _say("", explain, 1)
+        _say(_wrap("   This only catches EXACT copies. Two rows for the same "
+                   "customer that differ by one typo are still two rows. If "
+                   "you know which columns identify a record, say so and "
+                   "kami will match on those alone:  "
+                   "kami.drop_duplicates(df, subset=['email'])",
+                   first="   ", indent="   "), explain, 1)
+
+    _clean_outro(
+        f"Removed {before - len(df):,} row(s). {before:,} -> {len(df):,}."
+        if before != len(df) else "No duplicate rows found.",
+        "kami.check_outliers(df)   - look for suspicious extreme values",
+        explain)
+    return df
+
+
+def check_outliers(data: pd.DataFrame, columns=None, method: str = "iqr",
+                   explain: str = "guide") -> None:
+    """REPORT suspiciously extreme values. Deliberately changes nothing.
+
+    method='iqr' (default) - the standard box-plot rule, no assumption about shape
+    method='zscore'        - more than 3 standard deviations out; assumes a bell curve
+
+    Example:  kami.check_outliers(df)
+    """
+    _require_dataframe(data, "kami.check_outliers")
+    explain = _check_explain(explain)
+    if method not in ("iqr", "zscore"):
+        raise ValueError(
+            f"method must be 'iqr' or 'zscore', but you passed '{method}'.")
+    df = data
+    num = [c for c in _pick_columns(df, columns, "kami.check_outliers",
+                                    text_only=False)
+           if pd.api.types.is_numeric_dtype(df[c])]
+
+    _clean_intro(
+        "CHECK OUTLIERS",
+        f"reports extreme values in {len(num)} numeric column(s) using the "
+        f"{method.upper()} rule. It changes nothing at all.",
+        "An outlier is not automatically an error. A house at 12 million "
+        "might be a typo, or it might be the most interesting row in your "
+        "data. Deleting extremes to make a model look better is one of the "
+        "easiest ways to fool yourself, so kami will show you where they are "
+        "and refuse to act on your behalf.",
+        explain)
+
+    if not num:
+        _clean_outro("No numeric columns to check.", None, explain)
+        return None
+
+    found = []
+    for col in num:
+        s = df[col].dropna()
+        if len(s) < 10 or s.nunique() < 3:
+            continue
+        if method == "iqr":
+            q1, q3 = s.quantile(0.25), s.quantile(0.75)
+            iqr = q3 - q1
+            if iqr == 0:
+                continue
+            lo, hi = q1 - 1.5 * iqr, q3 + 1.5 * iqr
+        else:
+            mu, sd = s.mean(), s.std()
+            if not sd or np.isnan(sd):
+                continue
+            lo, hi = mu - 3 * sd, mu + 3 * sd
+        mask = (s < lo) | (s > hi)
+        n = int(mask.sum())
+        if n:
+            found.append((col, n, n / len(s), float(s.min()), float(s.max()),
+                          float(lo), float(hi)))
+
+    if not found:
+        _clean_outro("No extreme values flagged in any numeric column.",
+                     "kami.audit(df)   - the full data-quality check", explain)
+        return None
+
+    _say(f"      {'column':<22}{'flagged':>9}{'share':>8}   "
+         f"{'usual range':>26}", explain, 1)
+    _say("      " + "-" * 66, explain, 1)
+    for col, n, share, lo_v, hi_v, lo, hi in found:
+        _say(f"      {str(col)[:21]:<22}{n:>9,}{share:>8.1%}   "
+             f"{_fmt_num(lo):>12} to {_fmt_num(hi):<12}", explain, 1)
+
+    _say("", explain, 1)
+    _say(_wrap("   Before touching any of these, ask which one it is:",
+               first="   ", indent="   "), explain, 1)
+    _say(_wrap("   1. A data-entry error (a weight of 9999) - fix or blank it.",
+               first="      ", indent="         "), explain, 1)
+    _say(_wrap("   2. A different unit crept in (grams among kilograms) - "
+               "convert it.", first="      ", indent="         "), explain, 1)
+    _say(_wrap("   3. Real and rare (a genuine mansion) - KEEP IT. This is "
+               "usually the answer, and removing it is how you build a model "
+               "that has never seen the cases you most need it to get right.",
+               first="      ", indent="         "), explain, 1)
+    _say("", explain, 1)
+    _say(_wrap("   To look at one before deciding:  "
+               "df[df['column'] > 500000]", first="   ", indent="   "),
+         explain, 1)
+
+    _clean_outro(
+        f"Flagged {sum(f[1] for f in found):,} value(s) across "
+        f"{len(found)} column(s). Nothing was changed.",
+        "kami.audit(df)   - the full data-quality check", explain)
+    return None
+
+
+def _clean_all(data: pd.DataFrame, explain: str = "guide") -> pd.DataFrame:
+    """Run every cleaning step in one pass. This is what clean(df, apply=True) calls.
+
+    Kept as one function because the steps share work and the order matters.
+    The teaching version is the individual kami.fix_*() functions.
     """
     _require_dataframe(data, "kami.clean")
     explain = _check_explain(explain)
@@ -4559,7 +5505,10 @@ def clean(data: pd.DataFrame, explain: str = "guide") -> pd.DataFrame:
     # 1c. treat common placeholder text ('NA', 'null', '?', '-', ...) as blank
     null_changed = 0
     for col in list(df.columns):
-        if df[col].dtype != object:
+        # was `df[col].dtype != object`, which skipped every column on pandas
+        # 3.0 (where text reads as `str`) - so placeholder text was never
+        # converted and the step reported success having done nothing.
+        if not _is_text_series(df[col]):
             continue
         is_nullish = df[col].map(
             lambda x: isinstance(x, str) and x.strip().lower() in _NULL_TOKENS)
@@ -4650,11 +5599,180 @@ def clean(data: pd.DataFrame, explain: str = "guide") -> pd.DataFrame:
         ),
         explain, 1,
     )
-    _say("   Remember to keep the result:  df = kami.clean(df)", explain, 1)
-    _emit("")
-    _emit("   Next:  kami.audit(df)       - confirm it's clean now")
-    _emit("          kami.engineer(df)    - can you build better columns?")
+    _say("   Remember to keep the result:  df = kami.clean(df, apply=True)", explain, 1)
+    _say("", explain, 1)
+    _say("   Next:  kami.audit(df)       - confirm it's clean now", explain, 1)
+    _say("          kami.engineer(df)    - can you build better columns?", explain, 1)
     return df
+
+
+# What clean() looks for, in the order the steps must run. Each entry is
+# (key, detector, headline, the exact command to fix it). The detector returns
+# a count; zero means the step is not needed and is never mentioned - a
+# checklist of things that are already fine is noise, and noise is what makes
+# people stop reading.
+def _clean_findings(df: pd.DataFrame) -> list:
+    findings = []
+
+    messy_names = [c for c in df.columns
+                   if str(c) != str(c).strip()
+                   or re.search(r"\s", str(c))
+                   or str(c) != str(c).lower()]
+    dup_names = int(pd.Index(df.columns).duplicated().sum())
+    if messy_names or dup_names:
+        bits = []
+        if messy_names:
+            bits.append(f"{len(messy_names)} column name(s) have spaces or capitals")
+        if dup_names:
+            bits.append(f"{dup_names} name(s) are repeated")
+        findings.append((
+            "names", len(messy_names) + dup_names,
+            " and ".join(bits),
+            "df = kami.fix_column_names(df)",
+            f"e.g. {[str(c) for c in messy_names[:3]]}" if messy_names else ""))
+
+    text_cols = [c for c in df.columns if _is_text_series(df[c])]
+
+    tokens = 0
+    for c in text_cols:
+        tokens += int(df[c].map(
+            lambda x: isinstance(x, str)
+            and x.strip().lower() in _NULL_TOKENS).sum())
+    if tokens:
+        findings.append((
+            "tokens", tokens,
+            f"{tokens:,} value(s) are placeholder text like 'NA', '?' or "
+            f"'unknown' rather than real blanks",
+            "df = kami.fix_missing_tokens(df)",
+            "df.isna() is under-counting your missing data until you fix this"))
+
+    spacey = 0
+    for c in text_cols:
+        s = df[c]
+        spacey += int((s.map(lambda x: re.sub(r"\s+", " ", x).strip()
+                             if isinstance(x, str) else x).ne(s)
+                       & s.notna()).sum())
+    if spacey:
+        findings.append((
+            "spaces", spacey,
+            f"{spacey:,} text value(s) have stray spaces around or inside them",
+            "df = kami.fix_spaces(df)",
+            "'Texas ' and 'Texas' are counted as two different things"))
+
+    casey = 0
+    for c in text_cols:
+        s = df[c].dropna()
+        s = s[s.map(lambda x: isinstance(x, str))]
+        if len(s) and s.str.lower().nunique() < s.nunique():
+            casey += s.nunique() - s.str.lower().nunique()
+    if casey:
+        findings.append((
+            "case", casey,
+            f"{casey} categor(ies) are the same word typed with different "
+            f"capitals",
+            "df = kami.fix_case(df, style='lower')",
+            "these collapse into one value once the case matches"))
+
+    typey = []
+    for c in text_cols:
+        s = df[c]
+        if int(s.notna().sum()) == 0:
+            continue
+        if _numeric_text_fraction(s) >= _NUMERIC_TEXT_MIN:
+            typey.append(c)
+    if typey:
+        findings.append((
+            "types", len(typey),
+            f"{len(typey)} column(s) hold numbers stored as text: {typey[:4]}",
+            "df = kami.fix_types(df)",
+            "you cannot average, sort or model a number that is really text"))
+
+    empty_c = [c for c in df.columns if df[c].isna().all()]
+    empty_r = int(df.isna().all(axis=1).sum())
+    if empty_c or empty_r:
+        findings.append((
+            "empty", len(empty_c) + empty_r,
+            f"{len(empty_c)} completely empty column(s) and {empty_r:,} "
+            f"completely empty row(s)",
+            "df = kami.drop_empty(df)",
+            ""))
+
+    dupes = int(df.duplicated().sum())
+    if dupes:
+        findings.append((
+            "dupes", dupes,
+            f"{dupes:,} row(s) are exact duplicates ({dupes / max(len(df), 1):.1%})",
+            "df = kami.drop_duplicates(df)",
+            "duplicates inflate every average and can leak into your test set"))
+
+    return findings
+
+
+def clean(data: pd.DataFrame, apply: bool = False,
+          explain: str = "guide") -> pd.DataFrame:
+    """Show what needs cleaning and name the exact command for each fix.
+
+    By default this CHANGES NOTHING - it reports, so you can run the steps
+    yourself and watch what each one does. Not every dataset needs every step,
+    and only the ones yours actually needs are listed.
+
+        kami.clean(df)              # tell me what's wrong (changes nothing)
+        df = kami.clean(df, apply=True)   # just fix it all
+
+    Example:  kami.clean(df)
+    """
+    _require_dataframe(data, "kami.clean")
+    explain = _check_explain(explain)
+
+    if apply:
+        return _clean_all(data, explain=explain)
+
+    findings = _clean_findings(data)
+
+    _say("", explain, 1)
+    _say("   WHAT NEEDS CLEANING", explain, 1)
+    _say("   " + "=" * 62, explain, 1)
+
+    if not findings:
+        _say(_wrap("   Nothing to fix. No stray spaces, no placeholder text, "
+                   "no mixed capitals, no duplicate rows, no empty rows or "
+                   "columns, and every column is already the type it should "
+                   "be. That is unusual and worth enjoying.",
+                   first="   ", indent="   "), explain, 1)
+        _say("", explain, 1)
+        _say("   Next:  kami.audit(df, target='...')   - now check whether you "
+             "can TRUST it", explain, 1)
+        _say("", explain, 1)
+        return data
+
+    _say(_wrap(f"   {len(findings)} thing(s) worth fixing. Run them in this "
+               f"order - it matters, because two rows reading 'Texas ' and "
+               f"'texas' are not duplicates until the spaces and the case "
+               f"are fixed.", first="   ", indent="   "), explain, 1)
+    _say("", explain, 1)
+
+    for i, (_key, _n, headline, command, note) in enumerate(findings, 1):
+        _say(_wrap(f"   {i}. {headline}", first="   ", indent="      "), explain, 1)
+        _say(f"         {command}", explain, 1)
+        if note:
+            _say(_wrap(f"      {note}", first="      ", indent="      "),
+                 explain, 2)
+        _say("", explain, 1)
+
+    _say("   " + "-" * 62, explain, 1)
+    _say(_wrap("   Your data has NOT been changed. Each command above returns "
+               "a new table, so assign it back as shown and run the next one "
+               "on the result.", first="   ", indent="   "), explain, 1)
+    _say("", explain, 1)
+    _say("   In a hurry?  df = kami.clean(df, apply=True)   - does all "
+         f"{len(findings)} at once", explain, 1)
+    _say("", explain, 1)
+    _say("   Then:  kami.check_outliers(df)      - extreme values (reports only)",
+         explain, 1)
+    _say("          kami.audit(df, target='...') - can you trust the result?",
+         explain, 1)
+    _say("", explain, 1)
+    return data
 
 
 # ======================================================================
@@ -5099,24 +6217,38 @@ def eda(data=_OMITTED, target: str | None = None, charts: bool = True,
 
 
 def engineer(data=_OMITTED, target: str | None = None, apply: bool = False,
-             explain: str = "guide"):
+             build=None, explain: str = "guide"):
     """Can I build better columns than the ones I was given?
 
-    SUGGESTS features and explains why. Only creates them if you pass
-    apply=True, and only the ones that are safe to make automatically.
+    SUGGESTS features and explains why. Creates nothing unless you ask:
+
+        kami.engineer(df, target='price')              # just the ideas
+        df = kami.engineer(df, target='price', build=[1])     # only idea 1
+        df = kami.engineer(df, target='price', build=[1, 3])  # ideas 1 and 3
+        df = kami.engineer(df, target='price', apply=True)    # all of them
 
     Feature engineering is the part of this job where knowing the subject
     beats knowing the tools. A person who understands houses will invent
     price-per-square-foot in a second; no library will guess it. So this
     proposes the mechanical ones and is honest that the good ideas are yours.
 
-    Returns the DataFrame - unchanged unless apply=True.
+    Returns the DataFrame - unchanged unless you pass build= or apply=True.
 
-    Example:  df = kami.engineer(df, target='price', apply=True)
+    Example:  df = kami.engineer(df, target='price', build=[1])
     """
     data = _resolve_df(data, "engineer")
     _require_dataframe(data, "engineer")
     explain = _check_explain(explain)
+    if build is not None:
+        if isinstance(build, int):
+            build = [build]
+        try:
+            build = [int(b) for b in build]
+        except (TypeError, ValueError):
+            raise ValueError(
+                "build= takes the NUMBER(S) shown next to each idea, e.g. "
+                "build=[1] or build=[1, 3].\n"
+                f"   You passed: {build!r}") from None
     if target is not None and target not in data.columns:
         raise ValueError(f"There's no column called '{target}'.\n"
                          f"   Your columns are: {list(data.columns)}")
@@ -5224,14 +6356,28 @@ def engineer(data=_OMITTED, target: str | None = None, apply: bool = False,
         "it at the moment you need the prediction.",
         first="   ", indent="   "), explain, 1)
 
-    if not apply:
+    if not apply and build is None:
         _emit("")
         if buildable:
-            _emit(f"   {len(buildable)} of these can be built automatically. "
-                  f"To do it:")
-            _emit(f"       df = kami.engineer(df"
-                  + (f", target='{target}'" if target else "")
-                  + ", apply=True)")
+            nums = [i for i, idea in enumerate(ideas, 1) if idea[2] is not None]
+            _emit(f"   {len(buildable)} of these can be built for you: "
+                  f"number(s) {nums}")
+            _emit("")
+            _emit("   Pick the ones you want - you do not have to take them all:")
+            tgt = f", target='{target}'" if target else ""
+            _emit(f"       df = kami.engineer(df{tgt}, build={nums[:1]})"
+                  f"        # just that one")
+            if len(nums) > 1:
+                _emit(f"       df = kami.engineer(df{tgt}, build={nums[:2]})"
+                      f"     # those two")
+            _emit(f"       df = kami.engineer(df{tgt}, apply=True)"
+                  f"      # all {len(buildable)}")
+            _emit("")
+            _emit(_wrap("   Building one at a time is the better habit: train, "
+                        "check whether the score actually moved, keep it only "
+                        "if it did. A feature that changes nothing is a column "
+                        "you now have to maintain forever.",
+                        first="   ", indent="   "))
         else:
             _emit(_wrap(
                 "   None of these can be built automatically - they all need "
@@ -5241,9 +6387,29 @@ def engineer(data=_OMITTED, target: str | None = None, apply: bool = False,
         _emit("")
         return df
 
-    # ---- build the safe ones ---------------------------------------------
+    # ---- build the ones that were asked for ------------------------------
+    if build is not None:
+        valid_nums = [i for i, idea in enumerate(ideas, 1) if idea[2] is not None]
+        bad = [b for b in build if b not in valid_nums]
+        if bad:
+            unbuildable = [b for b in bad if 1 <= b <= len(ideas)]
+            msg = (f"Can't build idea number {bad} - "
+                   f"the ones kami can build are {valid_nums}.")
+            if unbuildable:
+                msg += (f"\n   Number {unbuildable} is marked "
+                        f"'yours to make' precisely because it needs a "
+                        f"judgement about your subject that kami can't make "
+                        f"for you.")
+            raise ValueError(msg)
+        chosen = [ideas[b - 1] for b in build]
+        _emit("")
+        _emit(f"   Building {len(chosen)} of {len(buildable)} idea(s): "
+              f"{sorted(build)}")
+    else:
+        chosen = buildable
+
     made = []
-    for title, why, maker in buildable:
+    for title, why, maker in chosen:
         kind, arg = maker
         try:
             if kind == "date":

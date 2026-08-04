@@ -15,6 +15,8 @@ import matplotlib
 
 matplotlib.use("Agg")  # render charts to memory/files, no screen needed
 
+import re
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -896,7 +898,7 @@ def _messy_df():
 
 
 def test_clean_converts_text_numbers_and_dates(capsys):
-    out_df = kami.clean(_messy_df())
+    out_df = kami.clean(_messy_df(), apply=True)
     assert pd.api.types.is_numeric_dtype(out_df["price"])
     assert out_df["price"].iloc[2] == 1225000.0  # sci-notation parsed
     assert pd.api.types.is_datetime64_any_dtype(out_df["date"])
@@ -905,14 +907,241 @@ def test_clean_converts_text_numbers_and_dates(capsys):
 
 
 def test_clean_removes_duplicates_and_empty_columns():
-    out_df = kami.clean(_messy_df())
+    out_df = kami.clean(_messy_df(), apply=True)
     assert "all_empty" not in out_df.columns  # empty column dropped
     assert len(out_df) == 3  # one exact duplicate removed
 
 
 def test_clean_already_clean_says_so(capsys):
-    kami.clean(pd.DataFrame({"a": [1, 2, 3], "b": [1.5, 2.5, 3.5]}))
+    kami.clean(pd.DataFrame({"a": [1, 2, 3], "b": [1.5, 2.5, 3.5]}), apply=True)
     assert "already looks tidy" in capsys.readouterr().out
+
+
+# --- clean() is a recommender: it must not change anything -------------------
+
+
+def test_clean_changes_nothing_by_default():
+    """The whole promise of the new clean(). If this ever fails, a user who
+    ran kami.clean(df) expecting a report has had their data altered."""
+    df = _messy_df()
+    before = df.copy()
+    out = kami.clean(df)
+    pd.testing.assert_frame_equal(df, before)
+    pd.testing.assert_frame_equal(out, before)
+
+
+def test_clean_says_it_changed_nothing(capsys):
+    kami.clean(_messy_df())
+    out = " ".join(capsys.readouterr().out.split())
+    assert "has NOT been changed" in out
+
+
+def test_clean_names_a_real_function_for_every_finding(capsys):
+    """Every command clean() prints must exist. A recommender that recommends
+    a function nobody wrote is worse than no recommender."""
+    kami.clean(_messy_df())
+    out = capsys.readouterr().out
+    for line in out.splitlines():
+        line = line.strip()
+        if line.startswith("df = kami.") or line.startswith("kami.fix"):
+            name = line.split("kami.", 1)[1].split("(")[0]
+            assert hasattr(kami, name), f"clean() suggested kami.{name}() which doesn't exist"
+
+
+def test_clean_only_lists_what_this_data_actually_needs(capsys):
+    """A checklist of things that are already fine is noise."""
+    tidy = pd.DataFrame({"a": [1, 2, 3], "b": [1.5, 2.5, 3.5]})
+    kami.clean(tidy)
+    out = capsys.readouterr().out
+    assert "Nothing to fix" in out
+    assert "fix_spaces" not in out
+    assert "drop_duplicates" not in out
+
+
+def test_clean_suggested_workflow_actually_runs():
+    """Run every step clean() recommends, in the order it recommends them."""
+    df = _messy_df()
+    kami.clean(df, explain="silent")
+    df = kami.fix_column_names(df, explain="silent")
+    df = kami.fix_missing_tokens(df, explain="silent")
+    df = kami.fix_spaces(df, explain="silent")
+    df = kami.fix_case(df, explain="silent")
+    df = kami.fix_types(df, explain="silent")
+    df = kami.drop_empty(df, explain="silent")
+    df = kami.drop_duplicates(df, explain="silent")
+    kami.check_outliers(df, explain="silent")
+    assert isinstance(df, pd.DataFrame)
+    assert len(df) > 0
+
+
+# --- the individual cleaning steps ------------------------------------------
+
+
+def test_fix_spaces_trims_and_collapses():
+    df = pd.DataFrame({"city": ["  Boston ", "New    York", "Boston"]})
+    out = kami.fix_spaces(df, explain="silent")
+    assert list(out["city"]) == ["Boston", "New York", "Boston"]
+    assert out["city"].nunique() == 2
+
+
+def test_fix_spaces_leaves_original_alone():
+    df = pd.DataFrame({"city": ["  Boston ", "Boston"]})
+    before = df.copy()
+    kami.fix_spaces(df, explain="silent")
+    pd.testing.assert_frame_equal(df, before)
+
+
+def test_fix_case_merges_variants():
+    df = pd.DataFrame({"state": ["Texas", "texas", "TEXAS", "Ohio"]})
+    out = kami.fix_case(df, style="lower", explain="silent")
+    assert out["state"].nunique() == 2
+    assert set(out["state"]) == {"texas", "ohio"}
+
+
+def test_fix_case_styles():
+    df = pd.DataFrame({"c": ["new york"]})
+    assert kami.fix_case(df, style="title", explain="silent")["c"].iloc[0] == "New York"
+    assert kami.fix_case(df, style="upper", explain="silent")["c"].iloc[0] == "NEW YORK"
+
+
+def test_fix_case_rejects_a_bad_style():
+    df = pd.DataFrame({"c": ["a"]})
+    with pytest.raises(ValueError, match="lower"):
+        kami.fix_case(df, style="sentence", explain="silent")
+
+
+def test_fix_column_names_snake_cases_and_dedupes():
+    df = pd.DataFrame([[1, 2, 3]], columns=[" Total Sales ", "Total Sales", "x"])
+    out = kami.fix_column_names(df, explain="silent")
+    assert list(out.columns) == ["total_sales", "total_sales_2", "x"]
+
+
+def test_fix_column_names_trim_style_keeps_capitals():
+    df = pd.DataFrame([[1]], columns=[" Total Sales "])
+    out = kami.fix_column_names(df, style="trim", explain="silent")
+    assert list(out.columns) == ["Total Sales"]
+
+
+def test_fix_missing_tokens_makes_blanks_countable():
+    df = pd.DataFrame({"a": ["1", "NA", "?", "unknown", "5"]})
+    assert df["a"].isna().sum() == 0          # the whole problem
+    out = kami.fix_missing_tokens(df, explain="silent")
+    assert out["a"].isna().sum() == 3
+
+
+def test_fix_missing_tokens_accepts_your_own():
+    df = pd.DataFrame({"a": ["1", "geen", "5"]})
+    out = kami.fix_missing_tokens(df, extra=["geen"], explain="silent")
+    assert out["a"].isna().sum() == 1
+
+
+def test_fix_types_converts_money_and_dates():
+    df = pd.DataFrame({"price": ["$1,234.50", "$2,000", "$900"],
+                       "date": ["2024-01-01", "2024-02-01", "2024-03-01"]})
+    out = kami.fix_types(df, explain="silent")
+    assert pd.api.types.is_numeric_dtype(out["price"])
+    assert out["price"].iloc[0] == 1234.50
+    assert pd.api.types.is_datetime64_any_dtype(out["date"])
+
+
+def test_fix_types_refuses_to_wreck_a_real_text_column():
+    """Converting a mostly-text column would turn the rest into blanks."""
+    df = pd.DataFrame({"note": ["1", "2", "hello", "world", "goodbye"]})
+    out = kami.fix_types(df, explain="silent")
+    assert not pd.api.types.is_numeric_dtype(out["note"])
+
+
+def test_drop_empty_removes_only_completely_blank():
+    df = pd.DataFrame({"a": [1, np.nan, np.nan], "b": [np.nan, np.nan, np.nan],
+                       "c": [1, 2, np.nan]})
+    out = kami.drop_empty(df, explain="silent")
+    assert "b" not in out.columns          # entirely blank column
+    assert len(out) == 2                   # last row was entirely blank
+    assert out["a"].isna().sum() == 1      # partial gap survives
+
+
+def test_drop_duplicates_subset():
+    df = pd.DataFrame({"email": ["a@x.com", "a@x.com", "b@x.com"],
+                       "seen": [1, 2, 3]})
+    assert len(kami.drop_duplicates(df, explain="silent")) == 3
+    assert len(kami.drop_duplicates(df, subset=["email"], explain="silent")) == 2
+
+
+def test_check_outliers_reports_and_changes_nothing(capsys):
+    df = pd.DataFrame({"x": list(range(50)) + [100000]})
+    before = df.copy()
+    assert kami.check_outliers(df) is None
+    pd.testing.assert_frame_equal(df, before)
+    out = capsys.readouterr().out
+    assert "changes nothing" in out or "Nothing was changed" in out
+
+
+def test_check_outliers_says_keep_it_is_usually_the_answer(capsys):
+    df = pd.DataFrame({"x": list(range(50)) + [100000]})
+    kami.check_outliers(df)
+    out = " ".join(capsys.readouterr().out.split())
+    assert "KEEP IT" in out
+
+
+def test_cleaning_steps_reject_a_column_that_does_not_exist():
+    df = pd.DataFrame({"a": ["x"]})
+    with pytest.raises(ValueError, match="nope"):
+        kami.fix_spaces(df, columns=["nope"], explain="silent")
+
+
+@pytest.mark.parametrize("dtype", ["object", "string", None])
+def test_cleaning_steps_work_on_every_pandas_text_dtype(dtype):
+    """pandas spells a text column three ways - object, 'string', and (as of
+    3.0) 'str'. A guard that misses one makes every cleaning step skip the
+    column silently and report that nothing needed fixing. That shipped twice.
+    """
+    raw = ["  Texas ", "TEXAS", "NA"]
+    s = pd.Series(raw) if dtype is None else pd.Series(raw, dtype=dtype)
+    df = pd.DataFrame({"state": s})
+
+    assert kami._is_text_series(df["state"]), f"{df['state'].dtype} not seen as text"
+
+    spaced = kami.fix_spaces(df, explain="silent")
+    assert spaced["state"].iloc[0] == "Texas"
+
+    cased = kami.fix_case(spaced, style="lower", explain="silent")
+    assert cased["state"].iloc[0] == "texas"
+    assert cased["state"].iloc[1] == "texas"
+
+    blanked = kami.fix_missing_tokens(cased, explain="silent")
+    assert blanked["state"].isna().sum() == 1
+
+
+@pytest.mark.parametrize("dtype", ["object", "string", None])
+def test_clean_finds_problems_on_every_text_dtype(dtype, capsys):
+    """The report has to see the same problems the fixers can fix."""
+    raw = ["  Texas ", "TEXAS", "NA"]
+    s = pd.Series(raw) if dtype is None else pd.Series(raw, dtype=dtype)
+    kami.clean(pd.DataFrame({"state": s}))
+    out = capsys.readouterr().out
+    assert "Nothing to fix" not in out, f"clean() saw no problems on {s.dtype}"
+    assert "fix_spaces" in out
+    assert "fix_missing_tokens" in out
+
+
+def test_numbers_and_dates_are_never_treated_as_text():
+    """The other half of the guard: _is_text_series must not claim a number."""
+    df = pd.DataFrame({
+        "n": [1, 2, 3],
+        "f": [1.5, 2.5, 3.5],
+        "b": [True, False, True],
+        "d": pd.to_datetime(["2024-01-01", "2024-02-01", "2024-03-01"]),
+    })
+    for col in df.columns:
+        assert not kami._is_text_series(df[col]), f"{col} wrongly seen as text"
+
+
+def test_cleaning_steps_accept_one_column_as_a_string():
+    """columns='city' is what a beginner writes. It should work."""
+    df = pd.DataFrame({"city": [" Boston "], "other": [" x "]})
+    out = kami.fix_spaces(df, columns="city", explain="silent")
+    assert out["city"].iloc[0] == "Boston"
+    assert out["other"].iloc[0] == " x "      # untouched, as asked
 
 
 def test_clean_output_trains_successfully():
@@ -928,7 +1157,7 @@ def test_clean_output_trains_successfully():
             "price": [str(int(p)) for p in price],  # target stored as text
         }
     )
-    cleaned = kami.clean(messy, explain="silent")
+    cleaned = kami.clean(messy, apply=True, explain="silent")
     assert pd.api.types.is_numeric_dtype(cleaned["price"])
     result = kami.train(cleaned, target="price", explain="silent")
     assert result.score is not None
@@ -1671,10 +1900,11 @@ def test_technical_dtype_names_are_the_standard_ones():
     assert kami._technical_dtype(pd.Series([True, False])) == "boolean"
     # Text is 'object' on older pandas and 'string' on newer. Either is right;
     # what matters is that it reports what df.dtypes will actually show you.
-    assert kami._technical_dtype(pd.Series(["a", "b"])) in (
-        "object (text)", "string")
-    assert kami._technical_dtype(
-        pd.Series(pd.to_datetime(["2026-01-01", "2026-01-02"]))) == "datetime"
+    assert kami._technical_dtype(pd.Series(["a", "b"])) in ("object (text)", "string")
+    assert (
+        kami._technical_dtype(pd.Series(pd.to_datetime(["2026-01-01", "2026-01-02"])))
+        == "datetime"
+    )
 
 
 def test_a_float_of_whole_numbers_reads_plain_but_reports_float():
@@ -1689,8 +1919,9 @@ def test_a_float_of_whole_numbers_reads_plain_but_reports_float():
 def test_long_column_names_are_truncated_not_just_padded():
     """Padding alone let one 60-character name knock every other row out of
     alignment, and blew the line-width budget once the type was added."""
-    df = pd.DataFrame({"a_really_extremely_long_column_name_here": [1, 2, 3],
-                       "b": [4, 5, 6]})
+    df = pd.DataFrame(
+        {"a_really_extremely_long_column_name_here": [1, 2, 3], "b": [4, 5, 6]}
+    )
     lines = kami._column_profile(df)
     assert all(len(l) <= 100 for l in lines), [l for l in lines if len(l) > 100]
     assert any("…" in l for l in lines)
@@ -1841,8 +2072,20 @@ def test_look_without_a_target_still_routes_through_audit_and_clean(capsys):
 
 def test_every_step_of_the_roadmap_exists():
     """The roadmap is a promise. Every function it names has to be real."""
-    for name in ("load", "look", "eda", "audit", "clean", "engineer", "train",
-                 "evaluate", "explain", "predict", "bakeoff", "roadmap"):
+    for name in (
+        "load",
+        "look",
+        "eda",
+        "audit",
+        "clean",
+        "engineer",
+        "train",
+        "evaluate",
+        "explain",
+        "predict",
+        "bakeoff",
+        "roadmap",
+    ):
         assert hasattr(kami, name), f"roadmap promises kami.{name}()"
         assert callable(getattr(kami, name))
 
@@ -1854,12 +2097,108 @@ def test_the_whole_roadmap_actually_runs():
     df = _messy_df()
     kami.eda(df, target="price", charts=False, explain="silent")
     kami.audit(df, target="price")
-    df = kami.clean(df, explain="silent")
+    kami.clean(df, explain="silent")                    # reports only
+    df = kami.clean(df, apply=True, explain="silent")   # ...then fixes
     df = kami.engineer(df, target="price", apply=True, explain="silent")
+    kami.suggest_model(df, target="price", explain="silent")
     result = kami.train(df, target="price", explain="silent")
     kami.evaluate(result, charts=False, explain="silent")
     kami.explain(result, charts=False)
     assert isinstance(df, pd.DataFrame)
+
+
+def test_the_hand_cleaned_roadmap_also_runs():
+    """The same path, but cleaning step by step the way clean() teaches it.
+    Both routes have to reach a trained model or the teaching is a dead end."""
+    df = _messy_df()
+    df = kami.fix_column_names(df, explain="silent")
+    df = kami.fix_missing_tokens(df, explain="silent")
+    df = kami.fix_spaces(df, explain="silent")
+    df = kami.fix_case(df, explain="silent")
+    df = kami.fix_types(df, explain="silent")
+    df = kami.drop_empty(df, explain="silent")
+    df = kami.drop_duplicates(df, explain="silent")
+    result = kami.train(df, target="price", explain="silent")
+    assert result.score is not None
+
+
+# --- suggest_model: the choice point that used to be missing ----------------
+
+
+def test_suggest_model_trains_nothing_and_returns_names():
+    df = _div_regression_signal()
+    picks = kami.suggest_model(df, target="price", explain="silent")
+    assert isinstance(picks, list) and len(picks) == 3
+    valid = set(kami._MODELS_BY_NAME["regression"])
+    for name in picks:
+        assert name in valid, f"suggest_model offered '{name}', which train() rejects"
+
+
+def test_suggest_model_offers_names_train_actually_accepts():
+    """Every suggestion must be runnable. This is the failure mode that makes
+    a recommendation worse than silence."""
+    df = _div_regression_signal()
+    for name in kami.suggest_model(df, target="price", explain="silent"):
+        result = kami.train(df, target="price", model=name, explain="silent")
+        assert result.score is not None
+
+
+def test_suggest_model_says_what_each_costs_you(capsys):
+    kami.suggest_model(_div_regression_signal(), target="price")
+    out = " ".join(capsys.readouterr().out.split())
+    assert "Costs you:" in out
+    assert "not choosing for you" in out
+
+
+def test_suggest_model_works_for_classification():
+    df = pd.DataFrame({"x": list(range(40)),
+                       "y": ["a"] * 20 + ["b"] * 20})
+    picks = kami.suggest_model(df, target="y", explain="silent")
+    valid = set(kami._MODELS_BY_NAME["classification"])
+    assert all(p in valid for p in picks)
+
+
+def test_suggest_model_needs_a_target():
+    with pytest.raises(ValueError, match="predicting"):
+        kami.suggest_model(_div_regression_signal(), explain="silent")
+
+
+def test_train_says_out_loud_when_it_picked_for_you(capsys):
+    """The original complaint: it suggested a model and trained it anyway, so
+    the user never realised a choice existed."""
+    kami.train(_div_regression_signal(), target="price")
+    out = " ".join(capsys.readouterr().out.split())
+    assert "kami chose" in out
+    assert "kami.suggest_model(" in out
+
+
+def test_quickplot_explains_what_the_axes_mean(capsys):
+    """A user got a screenful of charts and had no idea what x or y meant."""
+    df = pd.DataFrame({"num": list(range(40)),
+                       "cat": ["a", "b"] * 20})
+    kami.quickplot(df)
+    out = " ".join(capsys.readouterr().out.split())
+    assert "HOW TO READ THESE" in out
+    assert "x-axis" in out and "y-axis" in out
+    assert "HOW MANY ROWS" in out
+
+
+def test_charts_carry_axis_labels():
+    """Titles alone are not enough - the axes have to say what they measure."""
+    plt = pytest.importorskip("matplotlib.pyplot")
+    df = pd.DataFrame({"num": list(range(40)), "cat": ["a", "b"] * 20})
+
+    for call in (lambda: kami.quickplot(df),
+                 lambda: kami.hist(df, "num"),
+                 lambda: kami.bar(df, x="cat")):
+        plt.close("all")
+        call()
+        for ax in plt.gcf().get_axes():
+            if not ax.has_data():
+                continue
+            assert ax.get_xlabel(), f"a chart axis has no x label: {ax.get_title()}"
+            assert ax.get_ylabel(), f"a chart axis has no y label: {ax.get_title()}"
+        plt.close("all")
 
 
 def test_eda_reports_what_moves_with_the_target(capsys):
@@ -1876,8 +2215,7 @@ def test_eda_flags_entangled_columns(capsys):
 
 
 def test_eda_returns_you_to_the_path(capsys):
-    kami.eda(_div_regression_signal(), target="price", charts=False,
-             explain="silent")
+    kami.eda(_div_regression_signal(), target="price", charts=False, explain="silent")
     out = " ".join(capsys.readouterr().out.split())
     assert "kami.audit(" in out
 
@@ -1885,8 +2223,9 @@ def test_eda_returns_you_to_the_path(capsys):
 def test_engineer_suggests_without_changing_anything():
     """Feature engineering is a judgement call. Nothing is created unless the
     user explicitly asks."""
-    df = pd.DataFrame({"price": [100.0, 200.0, 300.0, 400.0],
-                       "sqft": [10.0, 20.0, 30.0, 40.0]})
+    df = pd.DataFrame(
+        {"price": [100.0, 200.0, 300.0, 400.0], "sqft": [10.0, 20.0, 30.0, 40.0]}
+    )
     before = df.copy()
     out = kami.engineer(df, target="price", explain="silent")
     pd.testing.assert_frame_equal(df, before)
@@ -1895,18 +2234,22 @@ def test_engineer_suggests_without_changing_anything():
 
 def test_engineer_builds_a_rate_when_asked():
     # The amount must NOT be the target - see the leakage test below.
-    df = pd.DataFrame({"rating": [1.0, 2.0, 3.0, 4.0],
-                       "revenue": [100.0, 200.0, 300.0, 400.0],
-                       "sqft": [10.0, 20.0, 30.0, 40.0]})
+    df = pd.DataFrame(
+        {
+            "rating": [1.0, 2.0, 3.0, 4.0],
+            "revenue": [100.0, 200.0, 300.0, 400.0],
+            "sqft": [10.0, 20.0, 30.0, 40.0],
+        }
+    )
     out = kami.engineer(df, target="rating", apply=True, explain="silent")
     assert "revenue_per_sqft" in out.columns
     assert out["revenue_per_sqft"].iloc[0] == 10.0
 
 
 def test_engineer_never_divides_by_zero():
-    df = pd.DataFrame({"rating": [1.0, 2.0],
-                       "revenue": [100.0, 200.0],
-                       "sqft": [0.0, 20.0]})
+    df = pd.DataFrame(
+        {"rating": [1.0, 2.0], "revenue": [100.0, 200.0], "sqft": [0.0, 20.0]}
+    )
     out = kami.engineer(df, target="rating", apply=True, explain="silent")
     assert pd.isna(out["revenue_per_sqft"].iloc[0])
 
@@ -1921,10 +2264,62 @@ def test_engineer_warns_about_leakage(capsys):
 
 def test_engineer_refuses_to_build_a_rate_out_of_the_target():
     """price_per_sqft when price IS the target is leakage, not a feature."""
-    df = pd.DataFrame({"price": [100.0, 200.0, 300.0, 400.0],
-                       "sqft": [10.0, 20.0, 30.0, 40.0]})
+    df = pd.DataFrame(
+        {"price": [100.0, 200.0, 300.0, 400.0], "sqft": [10.0, 20.0, 30.0, 40.0]}
+    )
     out = kami.engineer(df, target="price", apply=True, explain="silent")
     assert "price_per_sqft" not in out.columns
+
+
+def test_engineer_builds_only_what_you_picked():
+    df = pd.DataFrame({"rating": [1.0, 2.0, 3.0, 4.0],
+                       "revenue": [100.0, 200.0, 300.0, 400.0],
+                       "sqft": [10.0, 20.0, 30.0, 40.0],
+                       "signed": pd.to_datetime(
+                           ["2024-01-01", "2024-02-05", "2024-03-09", "2024-04-11"])})
+    everything = kami.engineer(df, target="rating", apply=True, explain="silent")
+    just_one = kami.engineer(df, target="rating", build=[1], explain="silent")
+    assert len(just_one.columns) < len(everything.columns)
+    assert len(just_one.columns) > len(df.columns)
+
+
+def test_engineer_build_accepts_a_bare_number():
+    df = pd.DataFrame({"rating": [1.0, 2.0], "revenue": [100.0, 200.0],
+                       "sqft": [10.0, 20.0]})
+    out = kami.engineer(df, target="rating", build=1, explain="silent")
+    assert "revenue_per_sqft" in out.columns
+
+
+def test_engineer_refuses_an_idea_marked_yours_to_make(capsys):
+    """Idea 2 here is 'Totals and differences' - flagged 'yours to make'
+    because it needs a judgement about the subject. Asking to build it must
+    explain that, not silently do nothing."""
+    df = pd.DataFrame({"rating": [1.0, 2.0], "revenue": [100.0, 200.0],
+                       "sqft": [10.0, 20.0]})
+    kami.engineer(df, target="rating", explain="silent")
+    printed = capsys.readouterr().out
+    unbuildable = [int(line.strip().split(".")[0])
+                   for line in printed.splitlines()
+                   if "yours to make" in line]
+    assert unbuildable, "expected at least one 'yours to make' idea"
+    with pytest.raises(ValueError, match="yours to make"):
+        kami.engineer(df, target="rating", build=unbuildable[:1], explain="silent")
+
+
+def test_engineer_refuses_a_number_that_does_not_exist():
+    df = pd.DataFrame({"rating": [1.0, 2.0], "revenue": [100.0, 200.0],
+                       "sqft": [10.0, 20.0]})
+    with pytest.raises(ValueError, match="Can't build idea number"):
+        kami.engineer(df, target="rating", build=[99], explain="silent")
+
+
+def test_engineer_lists_the_numbers_you_can_pick(capsys):
+    df = pd.DataFrame({"rating": [1.0, 2.0], "revenue": [100.0, 200.0],
+                       "sqft": [10.0, 20.0]})
+    kami.engineer(df, target="rating")
+    out = " ".join(capsys.readouterr().out.split())
+    assert "build=" in out
+    assert "do not have to take them all" in out
 
 
 def test_engineer_says_why_it_wont_build_the_obvious_rate(capsys):
@@ -1937,8 +2332,7 @@ def test_engineer_says_why_it_wont_build_the_obvious_rate(capsys):
 
 
 def test_evaluate_puts_the_score_next_to_doing_nothing(capsys):
-    result = kami.train(_div_regression_signal(), target="price",
-                        explain="silent")
+    result = kami.train(_div_regression_signal(), target="price", explain="silent")
     kami.evaluate(result, charts=False, explain="guide")
     out = " ".join(capsys.readouterr().out.split()).lower()
     assert "always guessing the average" in out
@@ -1949,8 +2343,13 @@ def test_evaluate_calls_out_a_model_that_only_matches_the_baseline(capsys):
     """95% accuracy on a 95/5 split is not a good model."""
     rng = np.random.default_rng(0)
     n = 400
-    df = pd.DataFrame({"a": rng.normal(size=n), "b": rng.normal(size=n),
-                       "y": ["no"] * (n - 20) + ["yes"] * 20})
+    df = pd.DataFrame(
+        {
+            "a": rng.normal(size=n),
+            "b": rng.normal(size=n),
+            "y": ["no"] * (n - 20) + ["yes"] * 20,
+        }
+    )
     result = kami.train(df, target="y", explain="silent")
     kami.evaluate(result, charts=False, explain="silent")
     out = " ".join(capsys.readouterr().out.split()).lower()
@@ -1960,8 +2359,12 @@ def test_evaluate_calls_out_a_model_that_only_matches_the_baseline(capsys):
 def test_explain_passes_a_refusal_straight_through(capsys):
     """feature_importance refuses plain LinearRegression on purpose. explain()
     must surface that reasoning, not swallow it into a blank section."""
-    result = kami.train(_div_regression_signal(), target="price",
-                        model="LinearRegression", explain="silent")
+    result = kami.train(
+        _div_regression_signal(),
+        target="price",
+        model="LinearRegression",
+        explain="silent",
+    )
     kami.explain(result, charts=False)
     out = " ".join(capsys.readouterr().out.split()).lower()
     assert "original units" in out
@@ -1970,8 +2373,7 @@ def test_explain_passes_a_refusal_straight_through(capsys):
 def test_explain_separates_importance_from_effect(capsys):
     """The commonest misreading: treating 'the model used this column' as
     'changing this column would change the answer'."""
-    result = kami.train(_div_regression_signal(), target="price",
-                        explain="silent")
+    result = kami.train(_div_regression_signal(), target="price", explain="silent")
     kami.explain(result, charts=False)
     out = " ".join(capsys.readouterr().out.split()).lower()
     assert "does not say what would happen if you changed one" in out
@@ -1981,18 +2383,55 @@ def test_explain_separates_importance_from_effect(capsys):
 def test_roadmap_names_all_eight_workflow_questions(capsys):
     kami.roadmap()
     out = " ".join(capsys.readouterr().out.split())
-    for call in ("kami.look(", "kami.eda(", "kami.audit(", "kami.clean(",
-                 "kami.engineer(", "kami.train(", "kami.evaluate(",
-                 "kami.explain("):
+    for call in (
+        "kami.look(",
+        "kami.eda(",
+        "kami.audit(",
+        "kami.clean(",
+        "kami.engineer(",
+        "kami.suggest_model(",
+        "kami.train(",
+        "kami.evaluate(",
+        "kami.explain(",
+    ):
         assert call in out, f"roadmap is missing {call}"
+
+
+def test_roadmap_names_every_cleaning_step(capsys):
+    """The cleaning toolkit is only useful if it's discoverable."""
+    kami.roadmap()
+    out = " ".join(capsys.readouterr().out.split())
+    for call in ("kami.fix_column_names(", "kami.fix_missing_tokens(",
+                 "kami.fix_spaces(", "kami.fix_case(", "kami.fix_types(",
+                 "kami.drop_empty(", "kami.drop_duplicates(",
+                 "kami.check_outliers("):
+        assert call in out, f"roadmap never mentions {call}"
+
+
+def test_every_function_the_roadmap_names_exists(capsys):
+    """A roadmap that names a function nobody wrote is a dead end. This walks
+    the printed text and checks every kami.<name>( against the module."""
+    kami.roadmap()
+    out = capsys.readouterr().out
+    for name in set(re.findall(r"kami\.([a-z_]+)\(", out)):
+        assert hasattr(kami, name), f"roadmap names kami.{name}(), which doesn't exist"
+        assert callable(getattr(kami, name))
 
 
 def test_roadmap_keeps_the_steps_in_order(capsys):
     kami.roadmap()
     out = " ".join(capsys.readouterr().out.split())
-    order = ["kami.look(", "kami.eda(", "kami.audit(", "kami.clean(",
-             "kami.engineer(", "kami.train(", "kami.evaluate(",
-             "kami.explain(", "kami.predict("]
+    order = [
+        "kami.look(",
+        "kami.eda(",
+        "kami.audit(",
+        "kami.clean(",
+        "kami.engineer(",
+        "kami.train(",
+        "kami.evaluate(",
+        "kami.explain(",
+        "kami.predict(",
+    ]
     positions = [out.index(c) for c in order]
     assert positions == sorted(positions), "roadmap steps are out of order"
 
@@ -2034,7 +2473,7 @@ def test_the_suggested_workflow_actually_runs():
     guard against suggesting an API that has drifted."""
     df = _messy_df()
     kami.audit(df, target="price")
-    cleaned = kami.clean(df)
+    cleaned = kami.clean(df, apply=True)
     assert isinstance(cleaned, pd.DataFrame)
     kami.train(cleaned, target="price", explain="silent")
 
@@ -2598,16 +3037,30 @@ def _money_frame():
 
 
 def test_clean_converts_currency_and_comma_numbers(capsys):
-    df = kami.clean(_money_frame())
+    df = kami.clean(_money_frame(), apply=True)
+    assert pd.api.types.is_numeric_dtype(df["mileage"])
+    assert pd.api.types.is_numeric_dtype(df["price_usd"])
+
+
+def test_fix_types_converts_currency_and_comma_numbers():
+    """Same guarantee via the single-step function, since that's now the
+    route clean() actually recommends."""
+    df = kami.fix_types(_money_frame(), explain="silent")
     assert pd.api.types.is_numeric_dtype(df["mileage"])
     assert pd.api.types.is_numeric_dtype(df["price_usd"])
 
 
 def test_clean_keeps_european_decimal_comma():
     df = pd.DataFrame({"weight": ["49,99", "12,50", "8,00", "100,25"]})
-    out = kami.clean(df)
+    out = kami.clean(df, apply=True)
     assert pd.api.types.is_numeric_dtype(out["weight"])
     assert abs(float(out["weight"].iloc[0]) - 49.99) < 1e-6  # not 4999
+
+
+def test_fix_types_keeps_european_decimal_comma():
+    df = pd.DataFrame({"weight": ["49,99", "12,50", "8,00", "100,25"]})
+    out = kami.fix_types(df, explain="silent")
+    assert abs(float(out["weight"].iloc[0]) - 49.99) < 1e-6
 
 
 def test_detect_task_sees_numeric_text_as_regression():
@@ -2669,7 +3122,7 @@ def test_classifier_model_overrides_regression_guess():
 
 def test_clean_strips_currency_codes():
     df = pd.DataFrame({"price": ["316,16 EUR", "108,42 EUR", "1,000 USD", "50 GBP"]})
-    out = kami.clean(df)
+    out = kami.clean(df, apply=True)
     assert pd.api.types.is_numeric_dtype(out["price"])
     assert abs(float(out["price"].iloc[0]) - 316.16) < 1e-6  # european decimal comma
     assert abs(float(out["price"].iloc[2]) - 1000.0) < 1e-6  # thousands comma + code
@@ -2812,9 +3265,10 @@ def test_clean_survives_timezone_trap_column():
             "price": [float(i) for i in range(n)],
         }
     )
-    out = kami.clean(df)  # previously crashed with ValueError
+    out = kami.clean(df, apply=True)  # previously crashed with ValueError
     assert isinstance(out, pd.DataFrame)
     assert len(out) <= n
+    kami.fix_types(df, explain="silent")  # the single-step route too
 
 
 def test_train_survives_inf_features_and_null_target():

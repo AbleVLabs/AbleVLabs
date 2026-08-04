@@ -1,5 +1,110 @@
 # Changelog
 
+## 0.9.2 — kami: you make the decisions now
+
+Driven entirely by one user's report of getting stuck. Four complaints, four
+changes.
+
+### Fixed — text columns were silently skipped on pandas 3.0
+
+**This one had shipped.** pandas spells a text column three ways: `object`,
+the `string` extension dtype, and — as of 3.0, straight out of `read_csv` —
+`str`. The checks in `clean()` tested for the first one only.
+
+The failure mode is the bad kind. Nothing raised. Every text column was
+skipped, and the summary reported *"No stray spaces found"* on a column full
+of them. Placeholder text like `'NA'` was never converted while the step
+announced success. Anyone on a current pandas was being told their data was
+clean when it had not been touched.
+
+There is now one `_is_text_series()` helper, written as an exclusion (not
+numeric, not boolean, not a date, not categorical → text) so a fourth spelling
+can't reintroduce it, plus tests that run the real cleaning steps across every
+dtype and assert the values actually changed. A separate test asserts the
+*report* finds the same problems the *fixers* fix — those two disagreeing is
+how this hid.
+
+### `clean()` no longer cleans. It tells you what to run.
+
+Cleaning was one function doing eight things, printing a summary after
+everything was already done. You could not see what changed, run one piece, or
+learn the name of anything.
+
+`kami.clean(df)` now inspects and **reports**, listing only the steps your
+data actually needs and naming the exact command for each. It changes nothing
+and says so. Eight new functions do the work, one decision each:
+
+```
+df = kami.fix_column_names(df)        'Total Sales ' -> 'total_sales'
+df = kami.fix_missing_tokens(df)      'NA', '?', 'unknown' -> real blanks
+df = kami.fix_spaces(df)              'Texas ' -> 'Texas'
+df = kami.fix_case(df, style='lower') 'TEXAS', 'Texas' -> 'texas'
+df = kami.fix_types(df)               '$1,234' -> 1234.0, text -> dates
+df = kami.drop_empty(df)              entirely blank rows and columns
+df = kami.drop_duplicates(df)         repeated rows
+kami.check_outliers(df)               extreme values - reports, never deletes
+```
+
+Each says what it does, why the step exists at all, and shows before → after.
+`fix_spaces` and `fix_case` report distinct-value counts falling, because that
+collapse is the whole point and is otherwise invisible.
+
+The order is deliberate and stated: duplicates come **last**, because two rows
+reading `'Texas '` and `'texas'` are not duplicates until the spaces and the
+case are fixed. Dropping duplicates first misses them.
+
+`check_outliers()` reports and refuses to act. An outlier is not automatically
+an error, and deleting extremes to make a model look better is one of the
+easiest ways to fool yourself. It lists the three things an outlier can be and
+says that *keep it* is usually the right answer.
+
+`df = kami.clean(df, apply=True)` still does everything at once.
+
+### `suggest_model()` — the choice point that was missing
+
+`train()` recommended RandomForest and then trained it, in the same breath. The
+user never reached a moment where a decision was theirs, and reported not
+realising a choice existed.
+
+`kami.suggest_model(df, target='price')` ranks three models that suit your
+data, gives the reason each fits, says what each one **costs** you, rates how
+readable it is out of 5 — and trains nothing. You pick.
+
+`train()` keeps its default, because failing without a model would be friction
+on every run. But it now leads with `>> You did not pick a model, so kami
+chose RandomForest for you` instead of five paragraphs justifying the choice.
+A test asserts every model `suggest_model()` offers is one `train()` accepts.
+
+### Charts say what their axes mean
+
+`quickplot()` drew a grid of histograms and bar charts with **no axis labels at
+all**. It now prints a *"how to read these"* block before the window opens and
+labels every axis — `number of rows in that bin`, not `count`. The heatmap now
+states on the axes that both list the same columns, which is the part that
+confuses people first.
+
+### `engineer()` builds only what you choose
+
+`kami.engineer(df, target='price', build=[1, 3])` creates just those ideas.
+Building one at a time is the better habit anyway: train, check whether the
+score moved, keep it only if it did.
+
+### Less talking by default
+
+`explain='deep'` and `explain='brief'` are real names now (the levels existed
+as `teacher` and `guide`; nobody guessed them). Conceptual passages moved to
+`deep`. The default is findings and the next command.
+
+### Also fixed
+
+- Nine places still printed `df = kami.clean(df)`, which under the new
+  behaviour hands back your **uncleaned** frame. All updated. A new test
+  scrapes every `kami.<name>(` out of `roadmap()`'s output and asserts the
+  function exists.
+- `ablevlabs.__version__` said `0.6.2` while the package was 0.9.1.
+
+343 tests.
+
 ## 0.9.1 — kami: the workflow has a spine
 
 Every stage of real analysis now has a **name**, and each one ends by pointing
