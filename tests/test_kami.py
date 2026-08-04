@@ -1831,7 +1831,191 @@ def test_look_without_a_target_still_routes_through_audit_and_clean(capsys):
     # train fills blanks), and matching the first occurrence anywhere caught
     # that instead of the step list.
     steps = out.split("Next steps", 1)[-1]
+    assert steps.index("kami.eda(") < steps.index("kami.audit(")
+    assert steps.index("kami.audit(") < steps.index("kami.clean(")
     assert steps.index("kami.clean(") < steps.index("kami.train(")
+
+
+# --- the workflow spine: eda / engineer / evaluate / explain ---------------
+
+
+def test_every_step_of_the_roadmap_exists():
+    """The roadmap is a promise. Every function it names has to be real."""
+    for name in ("load", "look", "eda", "audit", "clean", "engineer", "train",
+                 "evaluate", "explain", "predict", "bakeoff", "roadmap"):
+        assert hasattr(kami, name), f"roadmap promises kami.{name}()"
+        assert callable(getattr(kami, name))
+
+
+def test_the_whole_roadmap_actually_runs():
+    """Walk the documented path end to end. If any step breaks against the
+    one before it, this fails - which is the only way to know the guided path
+    is a path and not a list of unrelated functions."""
+    df = _messy_df()
+    kami.eda(df, target="price", charts=False, explain="silent")
+    kami.audit(df, target="price")
+    df = kami.clean(df, explain="silent")
+    df = kami.engineer(df, target="price", apply=True, explain="silent")
+    result = kami.train(df, target="price", explain="silent")
+    kami.evaluate(result, charts=False, explain="silent")
+    kami.explain(result, charts=False)
+    assert isinstance(df, pd.DataFrame)
+
+
+def test_eda_reports_what_moves_with_the_target(capsys):
+    kami.eda(_collinear_df(), target="price", charts=False, explain="silent")
+    out = " ".join(capsys.readouterr().out.split()).lower()
+    assert "what moves with 'price'" in out
+    assert "correlation, not cause" in out or "sqft" in out
+
+
+def test_eda_flags_entangled_columns(capsys):
+    kami.eda(_collinear_df(), target="price", charts=False, explain="guide")
+    out = " ".join(capsys.readouterr().out.split()).lower()
+    assert "move together" in out
+
+
+def test_eda_returns_you_to_the_path(capsys):
+    kami.eda(_div_regression_signal(), target="price", charts=False,
+             explain="silent")
+    out = " ".join(capsys.readouterr().out.split())
+    assert "kami.audit(" in out
+
+
+def test_engineer_suggests_without_changing_anything():
+    """Feature engineering is a judgement call. Nothing is created unless the
+    user explicitly asks."""
+    df = pd.DataFrame({"price": [100.0, 200.0, 300.0, 400.0],
+                       "sqft": [10.0, 20.0, 30.0, 40.0]})
+    before = df.copy()
+    out = kami.engineer(df, target="price", explain="silent")
+    pd.testing.assert_frame_equal(df, before)
+    pd.testing.assert_frame_equal(out, before)
+
+
+def test_engineer_builds_a_rate_when_asked():
+    # The amount must NOT be the target - see the leakage test below.
+    df = pd.DataFrame({"rating": [1.0, 2.0, 3.0, 4.0],
+                       "revenue": [100.0, 200.0, 300.0, 400.0],
+                       "sqft": [10.0, 20.0, 30.0, 40.0]})
+    out = kami.engineer(df, target="rating", apply=True, explain="silent")
+    assert "revenue_per_sqft" in out.columns
+    assert out["revenue_per_sqft"].iloc[0] == 10.0
+
+
+def test_engineer_never_divides_by_zero():
+    df = pd.DataFrame({"rating": [1.0, 2.0],
+                       "revenue": [100.0, 200.0],
+                       "sqft": [0.0, 20.0]})
+    out = kami.engineer(df, target="rating", apply=True, explain="silent")
+    assert pd.isna(out["revenue_per_sqft"].iloc[0])
+
+
+def test_engineer_warns_about_leakage(capsys):
+    df = pd.DataFrame({"price": [100.0, 200.0], "sqft": [10.0, 20.0]})
+    kami.engineer(df, target="price", explain="guide")
+    out = " ".join(capsys.readouterr().out.split()).lower()
+    assert "leakage" in out
+    assert "after the answer" in out
+
+
+def test_engineer_refuses_to_build_a_rate_out_of_the_target():
+    """price_per_sqft when price IS the target is leakage, not a feature."""
+    df = pd.DataFrame({"price": [100.0, 200.0, 300.0, 400.0],
+                       "sqft": [10.0, 20.0, 30.0, 40.0]})
+    out = kami.engineer(df, target="price", apply=True, explain="silent")
+    assert "price_per_sqft" not in out.columns
+
+
+def test_engineer_says_why_it_wont_build_the_obvious_rate(capsys):
+    """Silently offering nothing teaches nothing. It has to name the reason."""
+    df = pd.DataFrame({"price": [100.0, 200.0], "sqft": [10.0, 20.0]})
+    kami.engineer(df, target="price", explain="guide")
+    out = " ".join(capsys.readouterr().out.split()).lower()
+    assert "do not build this" in out
+    assert "hands the model the answer" in out
+
+
+def test_evaluate_puts_the_score_next_to_doing_nothing(capsys):
+    result = kami.train(_div_regression_signal(), target="price",
+                        explain="silent")
+    kami.evaluate(result, charts=False, explain="guide")
+    out = " ".join(capsys.readouterr().out.split()).lower()
+    assert "always guessing the average" in out
+    assert "mae" in out
+
+
+def test_evaluate_calls_out_a_model_that_only_matches_the_baseline(capsys):
+    """95% accuracy on a 95/5 split is not a good model."""
+    rng = np.random.default_rng(0)
+    n = 400
+    df = pd.DataFrame({"a": rng.normal(size=n), "b": rng.normal(size=n),
+                       "y": ["no"] * (n - 20) + ["yes"] * 20})
+    result = kami.train(df, target="y", explain="silent")
+    kami.evaluate(result, charts=False, explain="silent")
+    out = " ".join(capsys.readouterr().out.split()).lower()
+    assert "learned little" in out or "careful" in out
+
+
+def test_explain_passes_a_refusal_straight_through(capsys):
+    """feature_importance refuses plain LinearRegression on purpose. explain()
+    must surface that reasoning, not swallow it into a blank section."""
+    result = kami.train(_div_regression_signal(), target="price",
+                        model="LinearRegression", explain="silent")
+    kami.explain(result, charts=False)
+    out = " ".join(capsys.readouterr().out.split()).lower()
+    assert "original units" in out
+
+
+def test_explain_separates_importance_from_effect(capsys):
+    """The commonest misreading: treating 'the model used this column' as
+    'changing this column would change the answer'."""
+    result = kami.train(_div_regression_signal(), target="price",
+                        explain="silent")
+    kami.explain(result, charts=False)
+    out = " ".join(capsys.readouterr().out.split()).lower()
+    assert "does not say what would happen if you changed one" in out
+    assert "kami.whatif(" in out
+
+
+def test_roadmap_names_all_eight_workflow_questions(capsys):
+    kami.roadmap()
+    out = " ".join(capsys.readouterr().out.split())
+    for call in ("kami.look(", "kami.eda(", "kami.audit(", "kami.clean(",
+                 "kami.engineer(", "kami.train(", "kami.evaluate(",
+                 "kami.explain("):
+        assert call in out, f"roadmap is missing {call}"
+
+
+def test_roadmap_keeps_the_steps_in_order(capsys):
+    kami.roadmap()
+    out = " ".join(capsys.readouterr().out.split())
+    order = ["kami.look(", "kami.eda(", "kami.audit(", "kami.clean(",
+             "kami.engineer(", "kami.train(", "kami.evaluate(",
+             "kami.explain(", "kami.predict("]
+    positions = [out.index(c) for c in order]
+    assert positions == sorted(positions), "roadmap steps are out of order"
+
+
+def test_roadmap_checks_before_it_cleans(capsys):
+    """roadmap() used to list CLEAN (optional) at step 2, before EXPLORE and
+    CHECK. You cannot sensibly fix problems you have not looked for, and a
+    step labelled optional is a step nobody takes."""
+    kami.roadmap()
+    out = " ".join(capsys.readouterr().out.split())
+    assert out.index("kami.audit(") < out.index("kami.clean(")
+    assert "CLEAN  (optional)" not in out
+
+
+def test_roadmap_and_look_teach_the_same_order(capsys):
+    """Two different workflows in one library is worse than either alone."""
+    kami.roadmap()
+    road = " ".join(capsys.readouterr().out.split())
+    kami.look(_messy_df())
+    steps = " ".join(capsys.readouterr().out.split()).split("Next steps", 1)[-1]
+    for text in (road, steps):
+        assert text.index("kami.audit(") < text.index("kami.clean(")
+        assert text.index("kami.clean(") < text.index("kami.train(")
 
 
 def test_look_never_suggests_a_call_that_would_error(capsys):

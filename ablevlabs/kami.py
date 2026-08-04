@@ -1912,32 +1912,70 @@ def roadmap() -> None:
     """
     _emit("THE KAMI ROADMAP - a typical path from raw data to predictions:")
     _emit("")
+    # CHECK comes before CLEAN, and cleaning is not "optional".
+    #
+    # This list used to read LOAD -> CLEAN (optional) -> EXPLORE -> CHECK,
+    # which is backwards twice over: you cannot sensibly fix problems you
+    # have not looked for yet, and labelling the data-quality step optional
+    # is the surest way to guarantee nobody does it. look() now teaches
+    # audit-then-clean, and two different orders in one library is worse
+    # than either order on its own.
+    # Every step answers ONE question, and each is named after the question.
+    # This is the same order a working analyst uses, and the same order look()
+    # and every function's closing line point along - one path, stated once.
     steps = [
-        ("1. LOAD", "df = kami.load('yourfile.csv')",
+        ("1. LOAD", "What have I got?",
+         "df = kami.load('yourfile.csv')",
          "read your file into a table"),
-        ("2. CLEAN  (optional)", "df = kami.clean(df)",
-         "fix text-that-should-be-numbers, text dates, stray spaces"),
-        ("3. EXPLORE", "kami.look(df)    or    kami.report(df)",
-         "see your columns and what they hold"),
-        ("4. CHECK", "kami.audit(df)",
-         "catch problems that quietly hurt models (missing, leakage, IDs)"),
-        ("5. PICK A TARGET", "kami.recommend(df)",
-         "decide which column you want to predict"),
-        ("6. TRAIN", "result = kami.train(df, target='...')",
-         "build a model - Kami picks a safe default for you"),
-        ("7. EVALUATE", "kami.plot_predictions(result)",
-         "see how good it is, and kami.feature_importance(result) for what mattered"),
-        ("8. PREDICT", "kami.predict(result, new_row)",
-         "use the model on brand-new data"),
-        ("9. COMPARE", "champ = kami.bakeoff(df, target='...')",
-         "auto-try many models and keep the best one"),
+        ("2. LOOK", "What's in it?",
+         "kami.look(df)",
+         "your columns, their types (plain English AND the real terms), and "
+         "what they hold"),
+        ("3. EDA", "What patterns are in it?",
+         "kami.eda(df, target='...')",
+         "which columns move with your answer, which are lopsided, which "
+         "barely vary, which are saying the same thing twice"),
+        ("4. AUDIT", "Can I trust it?",
+         "kami.audit(df, target='...')",
+         "duplicates, blanks, leakage, ID columns, dead columns. Reports "
+         "only - nothing is changed"),
+        ("5. CLEAN", "Fix what the audit found.",
+         "df = kami.clean(df)",
+         "stray spaces, 'Boston' vs 'boston', numbers stored as text, dead "
+         "columns, duplicate rows. Every change announced"),
+        ("6. ENGINEER", "Can I build better columns?",
+         "df = kami.engineer(df, target='...', apply=True)",
+         "splits dates apart, computes per-unit rates - and is honest that "
+         "the best ideas here come from knowing your subject"),
+        ("7. TRAIN", "Can I predict it?",
+         "result = kami.train(df, target='...')",
+         "builds a model - Kami picks a safe default and explains as it goes"),
+        ("8. EVALUATE", "How good is it?",
+         "kami.evaluate(result)",
+         "the score next to what it means: your error in real units, and what "
+         "you'd get by not modelling at all"),
+        ("9. EXPLAIN", "Why did it predict that?",
+         "kami.explain(result)",
+         "which columns it leaned on, and how far to trust that ranking"),
+        ("10. PREDICT", "Use it.",
+         "kami.predict(result, new_row)",
+         "run the model on brand-new data"),
+        ("11. COMPARE", "Could another model do better?",
+         "champ = kami.bakeoff(df, target='...')",
+         "races several models and keeps the winner"),
     ]
-    for label, code, why in steps:
-        _emit(f"   {label}")
+    for label, question, code, why in steps:
+        _emit(f"   {label:<14} {question}")
         _emit(f"       {code}")
         _emit(_wrap(f"({why})", first="       ", indent="        "))
         _emit("")
-    _emit("You can stop anywhere - even just LOAD + LOOK is useful on its own.")
+    _emit(_wrap(
+        "You can stop anywhere - LOAD + LOOK is useful on its own, and kami "
+        "never blocks you from skipping ahead. It will just tell you what "
+        "you skipped, because a model built on data you never checked is a "
+        "number you cannot defend.",
+        first="", indent=""))
+    _emit("")
     _emit("Stuck on a word?  kami.translate('overfitting')      "
           "New to the models?  kami.learn()")
     return None
@@ -2014,26 +2052,37 @@ def look(data=_OMITTED, target: str | None = None,
         _emit("   Next steps - this is the order a data scientist works in:")
         _emit("     1.  Decide which column you want to predict (this is your 'target').")
         _emit("         Not sure? Run kami.recommend(df) for suggestions.")
-        _emit("     2.  Check whether you can TRUST the data before modelling on it:")
+        _emit("     2.  See what patterns are in it:")
+        _emit(f"             kami.eda(df, target='{example_col}')")
+        _emit("         What moves with your answer, what's lopsided, what")
+        _emit("         barely varies, what's saying the same thing twice.")
+        _emit("     3.  Check whether you can TRUST the data before modelling on it:")
         _emit(f"             kami.audit(df, target='{example_col}')")
         _emit("         Finds duplicates, blanks, dead columns, numbers stored as text,")
         _emit("         stray spaces, mixed capitalisation, leakage. It only reports -")
         _emit("         nothing is changed.")
-        _emit("     3.  Fix what it found:")
+        _emit("     4.  Fix what it found:")
         _emit("             df = kami.clean(df)")
         _emit("         Trims spaces, unifies capitalisation ('Boston'/'boston'), converts")
         _emit("         numbers stored as text, drops dead columns and exact duplicate rows.")
         _emit("         Every change is announced. Keep the result - it returns a new frame.")
-        _emit("     4.  Look again WITH the target, and Kami will recommend a model:")
+        _emit("     5.  Look again WITH the target, and Kami will recommend a model:")
         _emit(f"             kami.look(df, target='{example_col}')      # <- use your own column name")
-        _emit("     5.  Then train it (Kami picks a safe default and explains as it goes):")
+        _emit("     6.  Then train it (Kami picks a safe default and explains as it goes):")
         _emit(f"             result = kami.train(df, target='{example_col}')")
+        _emit("     7.  Judge it, then understand it:")
+        _emit("             kami.evaluate(result)     # how good is it?")
+        _emit("             kami.explain(result)      # why did it predict that?")
         _emit("")
         _emit(_wrap(
-            "You can skip to step 5 and kami will still work - it cleans what it must "
-            "in order to train. But it will be guessing at things you could have "
-            "decided, and a model built on data you never checked is a number you "
-            "cannot defend.",
+            "The whole path in one line:  kami.roadmap()",
+            first="   ", indent="   ",
+        ))
+        _emit(_wrap(
+            "You can skip straight to training and kami will still work - it cleans "
+            "what it must in order to train. But it will be guessing at things you "
+            "could have decided, and a model built on data you never checked is a "
+            "number you cannot defend.",
             first="   ", indent="   ",
         ))
         return
@@ -4602,6 +4651,9 @@ def clean(data: pd.DataFrame, explain: str = "guide") -> pd.DataFrame:
         explain, 1,
     )
     _say("   Remember to keep the result:  df = kami.clean(df)", explain, 1)
+    _emit("")
+    _emit("   Next:  kami.audit(df)       - confirm it's clean now")
+    _emit("          kami.engineer(df)    - can you build better columns?")
     return df
 
 
@@ -4880,6 +4932,492 @@ def _bakeoff_interpretability(name: str) -> int:
     """1-5 readability score for a model family. 3 (middling) if unknown, so an
     unrecognised model is never silently flattered or punished."""
     return _BAKEOFF_INTERPRETABILITY.get(name.lower(), 3)
+
+
+# ===========================================================================
+#  THE WORKFLOW SPINE
+#
+#  eda / engineer / evaluate / explain exist so every stage of real analysis
+#  has a NAME. The capability was already scattered across quickplot,
+#  heatmap, plot_predictions, feature_importance and whatif - but a function
+#  nobody can find is a function that does not exist, which is exactly how a
+#  user ended up believing kami had no way to clean data when clean() had
+#  been there all along.
+#
+#  Each one answers a single question and ends by pointing at the next.
+# ===========================================================================
+
+def eda(data=_OMITTED, target: str | None = None, charts: bool = True,
+        explain: str = "guide") -> None:
+    """What patterns are in my data? (CISSP of data science: the E in EDA.)
+
+    Exploratory Data Analysis. look() tells you what you HAVE; this tells you
+    what it's DOING - which columns move with your target, which are skewed,
+    which barely vary, and which move together.
+
+    Insights first, charts second. Six histograms don't tell a beginner
+    anything; "school_rating barely moves, and sqft explains most of price"
+    does.
+
+    Example:  kami.eda(df, target='price')
+    """
+    data = _resolve_df(data, "eda")
+    _require_dataframe(data, "eda")
+    explain = _check_explain(explain)
+    if target is not None and target not in data.columns:
+        raise ValueError(f"There's no column called '{target}'.\n"
+                         f"   Your columns are: {list(data.columns)}")
+
+    _emit("")
+    _emit(f"   EXPLORING YOUR DATA  -  {len(data):,} rows, {data.shape[1]} columns")
+    _emit("   " + "=" * 62)
+
+    num = data.select_dtypes(include="number")
+    findings = []
+
+    # ---- what relates to the target ------------------------------------
+    if target and target in num.columns:
+        y = num[target]
+        rel = []
+        for c in num.columns:
+            if c == target:
+                continue
+            r = num[c].corr(y)
+            if pd.notna(r):
+                rel.append((c, float(r)))
+        rel.sort(key=lambda t: -abs(t[1]))
+        if rel:
+            _emit("")
+            _emit(f"   WHAT MOVES WITH '{target}'")
+            _emit("   " + "-" * 62)
+            pairs = []
+            for c, r in rel[:10]:
+                strength = ("very strong" if abs(r) >= .8 else
+                            "strong" if abs(r) >= .6 else
+                            "moderate" if abs(r) >= .4 else
+                            "weak" if abs(r) >= .2 else "almost none")
+                direction = "higher together" if r > 0 else "opposite ways"
+                pairs.append((c, f"{strength} ({r:+.2f}) - moves {direction}"))
+            _show_scorecard(pairs, "guide", title="")
+            _say(_wrap(
+                "   This is CORRELATION, not cause. Two columns can move "
+                "together because one drives the other, because something "
+                "else drives both, or by coincidence. It tells you where to "
+                "look, not what's true.",
+                first="   ", indent="   "), explain, 1)
+            weak = [c for c, r in rel if abs(r) < 0.1]
+            if weak:
+                findings.append(
+                    f"{len(weak)} column(s) barely move with '{target}' at all "
+                    f"({', '.join(weak[:4])}{'...' if len(weak) > 4 else ''}). "
+                    f"They may still matter in combination, so don't drop them "
+                    f"on this alone.")
+    elif target:
+        # categorical target - compare group sizes instead
+        counts = data[target].value_counts()
+        _emit("")
+        _emit(f"   HOW '{target}' IS SPLIT")
+        _emit("   " + "-" * 62)
+        _show_scorecard([(str(k), f"{v:,} rows ({v/len(data):.0%})")
+                         for k, v in counts.head(10).items()], "guide", title="")
+        top = counts.iloc[0] / len(data)
+        if top >= 0.9:
+            findings.append(
+                f"'{target}' is {top:.0%} one answer. Accuracy will look "
+                f"excellent for a model that learns nothing - judge it against "
+                f"that number and prefer f1.")
+
+    # ---- shape of the numbers -------------------------------------------
+    skewed = []
+    flat = []
+    for c in num.columns:
+        s = num[c].dropna()
+        if len(s) < 10 or s.nunique() < 3:
+            continue
+        try:
+            sk = float(s.skew())
+        except Exception:                                    # noqa: BLE001
+            continue
+        if abs(sk) >= 1.5:
+            skewed.append((c, sk))
+        if s.std() and abs(s.std() / (s.mean() or 1)) < 0.01:
+            flat.append(c)
+
+    if skewed:
+        names = ", ".join(f"{c}" for c, _ in skewed[:5])
+        findings.append(
+            f"{len(skewed)} column(s) are heavily lopsided ({names}) - most "
+            f"values bunched at one end with a long tail. Trees don't mind. "
+            f"Linear models and anything distance-based often do better if you "
+            f"take a log of them first.")
+    if flat:
+        findings.append(
+            f"{len(flat)} column(s) barely vary at all ({', '.join(flat[:4])}). "
+            f"A column that's nearly the same everywhere can't explain "
+            f"differences in anything.")
+
+    # ---- columns that move together --------------------------------------
+    feats = data.drop(columns=[target]) if (target and target in data.columns) else data
+    pairs = _find_correlated_pairs(feats)
+    if pairs:
+        a, b, r = pairs[0]
+        findings.append(
+            f"'{a}' and '{b}' move together (r = {r:.2f})"
+            + (f", plus {len(pairs) - 1} other pair(s)" if len(pairs) > 1 else "")
+            + ". They're telling you the same thing twice. Predictions stay "
+              "fine, but you won't be able to tell which one matters.")
+
+    # ---- say it -----------------------------------------------------------
+    if findings:
+        _emit("")
+        _emit("   WHAT STANDS OUT")
+        _emit("   " + "-" * 62)
+        for f in findings:
+            _emit(_wrap(f"   * {f}", first="   ", indent="     "))
+    else:
+        _emit("")
+        _emit(_wrap("   Nothing unusual jumps out - no heavy skew, no dead "
+                    "columns, no columns doubling each other up.",
+                    first="   ", indent="   "))
+
+    if charts:
+        _emit("")
+        try:
+            quickplot(data)
+            if num.shape[1] >= 2:
+                heatmap(data, notes=False)
+        except Exception as e:                               # noqa: BLE001
+            _emit(f"   (charts skipped: {e})")
+
+    _emit("")
+    _emit("   " + "=" * 62)
+    _emit("   Next:  kami.audit(df"
+          + (f", target='{target}')" if target else ")")
+          + "    -  can you trust this data?")
+    _emit("")
+    return None
+
+
+def engineer(data=_OMITTED, target: str | None = None, apply: bool = False,
+             explain: str = "guide"):
+    """Can I build better columns than the ones I was given?
+
+    SUGGESTS features and explains why. Only creates them if you pass
+    apply=True, and only the ones that are safe to make automatically.
+
+    Feature engineering is the part of this job where knowing the subject
+    beats knowing the tools. A person who understands houses will invent
+    price-per-square-foot in a second; no library will guess it. So this
+    proposes the mechanical ones and is honest that the good ideas are yours.
+
+    Returns the DataFrame - unchanged unless apply=True.
+
+    Example:  df = kami.engineer(df, target='price', apply=True)
+    """
+    data = _resolve_df(data, "engineer")
+    _require_dataframe(data, "engineer")
+    explain = _check_explain(explain)
+    if target is not None and target not in data.columns:
+        raise ValueError(f"There's no column called '{target}'.\n"
+                         f"   Your columns are: {list(data.columns)}")
+
+    df = data.copy()
+    ideas = []          # (title, why, maker or None)
+
+    # --- dates hide several columns inside one ---------------------------
+    date_cols = []
+    for c in df.columns:
+        if c == target:
+            continue
+        if pd.api.types.is_datetime64_any_dtype(df[c]):
+            date_cols.append(c)
+        elif not pd.api.types.is_numeric_dtype(df[c]):
+            parsed = _safe_to_datetime(df[c])
+            if parsed is not None and parsed.notna().mean() > 0.8:
+                date_cols.append(c)
+    for c in date_cols:
+        ideas.append((
+            f"Split '{c}' into year / month / day-of-week",
+            "A date is several facts wearing one hat. A model can't use "
+            "'2026-08-04', but it can absolutely use 'Monday' or 'August'. "
+            "Seasonality and weekday effects only become visible once you "
+            "separate them out.",
+            ("date", c)))
+
+    # --- ratios: a per-unit figure often beats two raw ones --------------
+    num = [c for c in df.select_dtypes(include="number").columns if c != target]
+    size_like = [c for c in num if any(h in str(c).lower() for h in
+                 ("sqft", "size", "area", "count", "qty", "quantity",
+                  "rooms", "hours", "units", "population", "weight"))]
+    amount_like = [c for c in num if any(h in str(c).lower() for h in
+                   ("price", "cost", "amount", "total", "revenue", "salary",
+                    "spend", "value", "income"))]
+    for a in amount_like:
+        for s in size_like:
+            if a == s or a == target:
+                continue
+            ideas.append((
+                f"'{a}' per '{s}'",
+                f"A total and a size together often hide the more useful "
+                f"number: the rate. Two houses at 500,000 aren't comparable "
+                f"until you know one is twice the size. This is usually the "
+                f"single most valuable feature you can add.",
+                ("ratio", (a, s))))
+
+    # The most obvious rate is often the one you must NOT build. If the target
+    # itself is the amount, "price per sqft" leaks the answer straight into
+    # the features - and it is the first thing a beginner reaches for, because
+    # it genuinely is the right feature in every context except this one.
+    # Silently offering nothing teaches nothing; saying why is the lesson.
+    if target and size_like and any(
+            h in str(target).lower() for h in
+            ("price", "cost", "amount", "total", "revenue", "salary",
+             "spend", "value", "income")):
+        s = size_like[0]
+        ideas.append((
+            f"'{target}' per '{s}'  -  DO NOT BUILD THIS",
+            f"It is the natural feature to reach for, and here it is poison. "
+            f"'{target}' is what you're trying to predict, so a column "
+            f"containing it hands the model the answer. You would see a "
+            f"near-perfect score and a model that fails completely on real "
+            f"data, because at prediction time you won't have '{target}' to "
+            f"divide with. Build rates from other columns, never from the "
+            f"target.",
+            None))
+
+    # --- counts of things, made comparable -------------------------------
+    if target and target in df.columns and len(num) >= 2:
+        ideas.append((
+            "Totals and differences between related columns",
+            "If two columns measure parts of the same thing, their sum or "
+            "gap is often more meaningful than either alone - bedrooms plus "
+            "bathrooms as 'total rooms', or two dates as 'days between'. "
+            "Which pairs make sense is something you know and kami doesn't.",
+            None))
+
+    # ---- report ----------------------------------------------------------
+    _emit("")
+    _emit("   FEATURE IDEAS")
+    _emit("   " + "=" * 62)
+
+    if not ideas:
+        _emit(_wrap("   Nothing mechanical to suggest - no dates to split, no "
+                    "obvious rate to compute. That doesn't mean there's "
+                    "nothing to build, only that the next idea has to come "
+                    "from knowing what this data is about.",
+                    first="   ", indent="   "))
+        _emit("")
+        return df
+
+    buildable = [i for i in ideas if i[2] is not None]
+    for i, (title, why, maker) in enumerate(ideas, 1):
+        tag = "" if maker else "   (yours to make - kami can't guess this)"
+        _emit(f"   {i}. {title}{tag}")
+        _say(_wrap(f"      {why}", first="      ", indent="      "), explain, 1)
+
+    _emit("")
+    _say(_wrap(
+        "   A warning worth more than any of the above: a feature built from "
+        "something you only know AFTER the answer is leakage. 'Days until "
+        "sold' predicts whether a house sold beautifully, and is useless the "
+        "moment you need it. Before adding a column, ask whether you'd have "
+        "it at the moment you need the prediction.",
+        first="   ", indent="   "), explain, 1)
+
+    if not apply:
+        _emit("")
+        if buildable:
+            _emit(f"   {len(buildable)} of these can be built automatically. "
+                  f"To do it:")
+            _emit(f"       df = kami.engineer(df"
+                  + (f", target='{target}'" if target else "")
+                  + ", apply=True)")
+        else:
+            _emit(_wrap(
+                "   None of these can be built automatically - they all need "
+                "a judgement kami isn't in a position to make. That is the "
+                "normal case, and it is where your knowledge of the subject "
+                "beats any library.", first="   ", indent="   "))
+        _emit("")
+        return df
+
+    # ---- build the safe ones ---------------------------------------------
+    made = []
+    for title, why, maker in buildable:
+        kind, arg = maker
+        try:
+            if kind == "date":
+                parsed = (df[arg] if pd.api.types.is_datetime64_any_dtype(df[arg])
+                          else _safe_to_datetime(df[arg]))
+                if parsed is None:
+                    continue
+                df[f"{arg}_year"] = parsed.dt.year
+                df[f"{arg}_month"] = parsed.dt.month
+                df[f"{arg}_dayofweek"] = parsed.dt.dayofweek
+                made += [f"{arg}_year", f"{arg}_month", f"{arg}_dayofweek"]
+            elif kind == "ratio":
+                a, s = arg
+                denom = df[s].replace(0, np.nan)
+                name = f"{a}_per_{s}"
+                df[name] = df[a] / denom
+                made.append(name)
+        except Exception:                                    # noqa: BLE001
+            continue
+
+    _emit("")
+    if made:
+        _emit(f"   Built {len(made)} new column(s): {', '.join(made)}")
+        _say(_wrap(
+            "   Your original DataFrame wasn't touched - this is a new one, so "
+            "keep the result. Now re-run kami.train() and compare the score. "
+            "A feature that doesn't move the number isn't earning its place.",
+            first="   ", indent="   "), explain, 1)
+    else:
+        _emit("   Nothing could be built safely from these columns.")
+    _emit("")
+    return df
+
+
+def evaluate(result, charts: bool = True, explain: str = "guide") -> None:
+    """How good is my model, really?
+
+    Puts the score next to what it means: the error in the units you actually
+    care about, what you'd get by not modelling at all, and how much to trust
+    the number given how much data it was judged on.
+
+    Example:  kami.evaluate(result)
+    """
+    if not isinstance(result, KamiResult):
+        raise ValueError("kami.evaluate() expects the result from kami.train().")
+    explain = _check_explain(explain)
+
+    _emit("")
+    _emit(f"   HOW GOOD IS IT?  -  {result.model_name} predicting "
+          f"'{result.target}'")
+    _emit("   " + "=" * 62)
+
+    actual = np.asarray(result._eval_actual)
+    pred = np.asarray(result._eval_pred)
+    rows = []
+
+    if result.task == "regression":
+        from sklearn.metrics import mean_absolute_error, r2_score
+        mae = float(mean_absolute_error(actual, pred))
+        baseline = float(np.std(actual.astype(float)))
+        rows = [
+            ("R2 (share of the variation explained)", f"{result.score:.3f}"),
+            ("RMSE (typical error, punishes big misses)",
+             f"{result.rmse:,.2f}" if result.rmse else "-"),
+            ("MAE (typical error, treats all misses equally)", f"{mae:,.2f}"),
+            ("Always guessing the average would miss by", f"{baseline:,.2f}"),
+        ]
+        _show_scorecard(rows, "guide", title="")
+        if baseline > 0 and result.rmse:
+            closer = 1 - (result.rmse / baseline)
+            _emit(_wrap(
+                f"   In plain terms: guess the average and you'd be out by "
+                f"about {baseline:,.0f}. This model is out by about "
+                f"{result.rmse:,.0f} - "
+                + (f"{closer:.0%} closer." if closer > 0.005 else
+                   "no better. It hasn't found anything usable."),
+                first="   ", indent="   "))
+        _say(_wrap(
+            "   RMSE and MAE both measure typical error. RMSE squares the "
+            "misses first, so a few big failures hurt it far more. If RMSE is "
+            "much larger than MAE, you have outliers the model handles badly.",
+            first="   ", indent="   "), explain, 1)
+    else:
+        from sklearn.metrics import (accuracy_score, f1_score,
+                                     precision_score, recall_score)
+        labels = list(pd.Series(actual).dropna().unique())
+        rare = (pd.Series(actual).value_counts().index[-1]
+                if len(labels) == 2 else None)
+        rows = [("Accuracy (how often it's right)", f"{result.score:.1%}")]
+        if result.baseline:
+            rows.append(("Always guessing the most common answer",
+                         f"{result.baseline:.1%}"))
+        if rare is not None:
+            kw = dict(average="binary", pos_label=rare, zero_division=0)
+            rows += [
+                (f"Precision (when it says '{rare}', how often right)",
+                 f"{precision_score(actual, pred, **kw):.1%}"),
+                (f"Recall (of all real '{rare}', how many it caught)",
+                 f"{recall_score(actual, pred, **kw):.1%}"),
+                ("F1 (precision and recall balanced)",
+                 f"{f1_score(actual, pred, **kw):.1%}"),
+            ]
+        _show_scorecard(rows, "guide", title="")
+        if result.baseline and result.score <= result.baseline + 0.02:
+            _emit(_wrap(
+                f"   CAREFUL - {result.score:.0%} accuracy sounds good until "
+                f"you notice that always guessing the most common answer "
+                f"scores {result.baseline:.0%}. This model has learned little "
+                f"or nothing.",
+                first="   ", indent="   "))
+        _say(_wrap(
+            "   Precision and recall pull against each other. Catching every "
+            "real case means flagging some that aren't; never crying wolf "
+            "means missing some. Which mistake costs you more is a decision "
+            "about your problem, not a property of the model.",
+            first="   ", indent="   "), explain, 1)
+
+    if result.confidence:
+        _emit("")
+        _emit(_wrap(f"   Confidence: {result.confidence} "
+                    f"({result.confidence_reason})",
+                    first="   ", indent="   "))
+
+    if charts:
+        try:
+            plot_predictions(result, notes=False)
+        except Exception as e:                               # noqa: BLE001
+            _emit(f"   (chart skipped: {e})")
+
+    _emit("")
+    _emit("   " + "=" * 62)
+    _emit("   Next:  kami.explain(result)    -  WHY did it predict that?")
+    _emit("")
+    return None
+
+
+def explain(result, top: int = 15, charts: bool = True) -> None:
+    """Why did the model predict what it predicted?
+
+    Which columns it leaned on, how much to trust that ranking, and how to
+    test a single column's effect by hand.
+
+    Example:  kami.explain(result)
+    """
+    if not isinstance(result, KamiResult):
+        raise ValueError("kami.explain() expects the result from kami.train().")
+
+    _emit("")
+    _emit(f"   WHY IT PREDICTED WHAT IT DID  -  '{result.target}'")
+    _emit("   " + "=" * 62)
+
+    try:
+        feature_importance(result, top=top, chart=charts)
+    except ValueError as e:
+        # feature_importance refuses some models on purpose. Passing that
+        # refusal through intact is the point - it explains itself.
+        _emit("")
+        _emit(_wrap(f"   {e}", first="   ", indent="   "))
+
+    _emit("")
+    _emit(_wrap(
+        "   Importance says which columns the model USED. It does not say "
+        "what would happen if you changed one. For that, hold everything "
+        "else still and move a single column:",
+        first="   ", indent="   "))
+    if result.input_columns:
+        col = result.input_columns[0]
+        _emit(f"       row = result.example_row()")
+        _emit(f"       kami.whatif(result, row, feature='{col}')")
+    _emit("")
+    _emit("   " + "=" * 62)
+    _emit("   Next:  kami.predict(result, new_row)   -  use it on new data")
+    _emit("")
+    return None
 
 
 def bakeoff(data: pd.DataFrame, target: str = None, explain: str = "guide",

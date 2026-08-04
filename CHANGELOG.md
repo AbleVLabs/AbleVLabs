@@ -1,6 +1,70 @@
 # Changelog
 
-## 0.9.1 — kami: column types get their real names
+## 0.9.1 — kami: the workflow has a spine
+
+Every stage of real analysis now has a **name**, and each one ends by pointing
+at the next:
+
+| Question | Function |
+|---|---|
+| What have I got? | `load()` |
+| What's in it? | `look()` |
+| What patterns are in it? | **`eda()`** *(new)* |
+| Can I trust it? | `audit()` |
+| Fix what the audit found | `clean()` |
+| Can I build better columns? | **`engineer()`** *(new)* |
+| Can I predict it? | `train()` |
+| How good is it? | **`evaluate()`** *(new)* |
+| Why did it predict that? | **`explain()`** *(new)* |
+| Use it | `predict()` |
+
+The capability for three of these already existed — scattered across
+`quickplot`, `heatmap`, `plot_predictions`, `feature_importance` and
+`whatif`. **A function nobody can find is a function that does not exist**,
+which is exactly how a user concluded kami had no way to clean data when
+`clean()` had been there the whole time.
+
+`kami.roadmap()` shows the full path, and there is a test that walks every
+step of it end to end. If any stage stops working against the one before it,
+the suite fails.
+
+**`eda()`** — insights before charts. Which columns move with your answer,
+which are lopsided, which barely vary, which are saying the same thing twice.
+Six histograms tell a beginner nothing; *"school_rating barely moves, and
+sqft explains most of price"* does.
+
+**`engineer()`** — suggests features and explains why, and only builds them if
+you pass `apply=True`. It splits dates apart and computes per-unit rates, and
+is honest that the valuable ideas here come from knowing your subject rather
+than from a library. It leads with the warning that matters: a feature built
+from something you only know *after* the answer is leakage.
+
+It also refuses one specific feature by name. `price_per_sqft` is the first
+thing anyone reaches for on a housing dataset, and when `price` is the target
+it is poison — a column built from the answer hands the answer to the model.
+You get a near-perfect score and a model that fails completely in use, because
+at prediction time there is no `price` to divide with. `engineer()` lists it as
+**DO NOT BUILD THIS**, says why, and cannot construct it even with
+`apply=True`. Refusing quietly would have taught nothing; the trap is the
+lesson.
+
+**`evaluate()`** — the score next to what it means. Your typical error in real
+units, what you'd get by not modelling at all, and a blunt warning when
+accuracy only matches the majority-class baseline.
+
+**`explain()`** — which columns the model leaned on, how far to trust that
+ranking, and the distinction people get wrong most often: importance says the
+model *used* a column, not that changing it would change the answer.
+
+### Fixed
+
+- **`roadmap()` and `look()` taught different workflows.** `roadmap()` listed
+  `CLEAN (optional)` at step 2 — *before* exploring or auditing. You cannot
+  sensibly fix problems you have not looked for, and a step labelled optional
+  is a step nobody takes. Both now teach the same order, with a test asserting
+  they agree.
+
+### Column types get their real names
 
 `look()` now shows the data-science term beside the plain-English one:
 
@@ -25,7 +89,7 @@ Text reports as `string` or `object (text)` depending on your pandas version,
 since newer releases have a real string dtype. Whichever it says is what
 `df.dtypes` will actually show you.
 
-### `look()` now routes you through the actual workflow
+### `look()` routes you through the actual workflow
 
 The numbered steps used to read *decide a target → look again → train*, with
 auditing mentioned in a "tip" **underneath** — after training had already been
