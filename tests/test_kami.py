@@ -1653,6 +1653,63 @@ def test_the_refusal_tells_you_what_to_do_instead():
     assert "RandomForestRegressor" in message
 
 
+# --- column types: plain English AND the real term -------------------------
+
+
+def test_look_shows_both_the_plain_and_technical_type(capsys):
+    """Kami's job is to make you productive today and fluent tomorrow. The
+    plain label makes the column make sense; the real term is what every
+    tutorial, error message and colleague will call it."""
+    kami.look(_div_regression_signal(), target="price")
+    out = " ".join(capsys.readouterr().out.split())
+    assert "(float)" in out or "(integer)" in out
+
+
+def test_technical_dtype_names_are_the_standard_ones():
+    assert kami._technical_dtype(pd.Series([1, 2, 3])) == "integer"
+    assert kami._technical_dtype(pd.Series([1.5, 2.5])) == "float"
+    assert kami._technical_dtype(pd.Series([True, False])) == "boolean"
+    # Text is 'object' on older pandas and 'string' on newer. Either is right;
+    # what matters is that it reports what df.dtypes will actually show you.
+    assert kami._technical_dtype(pd.Series(["a", "b"])) in (
+        "object (text)", "string")
+    assert kami._technical_dtype(
+        pd.Series(pd.to_datetime(["2026-01-01", "2026-01-02"]))) == "datetime"
+
+
+def test_a_float_of_whole_numbers_reads_plain_but_reports_float():
+    """The gap worth teaching early: 3.0 looks like a whole number and is
+    still a float. The plain label describes what you SEE, the technical one
+    what it IS."""
+    s = pd.Series([1.0, 2.0, 3.0])
+    assert kami._plain_dtype(s) == "whole numbers"
+    assert kami._technical_dtype(s) == "float"
+
+
+def test_long_column_names_are_truncated_not_just_padded():
+    """Padding alone let one 60-character name knock every other row out of
+    alignment, and blew the line-width budget once the type was added."""
+    df = pd.DataFrame({"a_really_extremely_long_column_name_here": [1, 2, 3],
+                       "b": [4, 5, 6]})
+    lines = kami._column_profile(df)
+    assert all(len(l) <= 100 for l in lines), [l for l in lines if len(l) > 100]
+    assert any("…" in l for l in lines)
+
+
+def test_look_explains_the_bracketed_term(capsys):
+    """Jargon dropped in without explanation is worse than no jargon."""
+    kami.look(_div_regression_signal(), target="price")
+    out = " ".join(capsys.readouterr().out.split()).lower()
+    assert "what a data scientist would call it" in out
+
+
+def test_look_warns_when_whole_looking_numbers_are_floats(capsys):
+    df = pd.DataFrame({"a": [1.0, 2.0, 3.0, 4.0], "b": [10.0, 20.0, 30.0, 40.0]})
+    kami.look(df, target="b")
+    out = " ".join(capsys.readouterr().out.split()).lower()
+    assert "still be a float" in out
+
+
 # --- reproducibility -------------------------------------------------------
 #
 # Every model must give the same answer twice from the same seed. Six of them

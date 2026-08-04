@@ -1653,6 +1653,48 @@ def _plain_dtype(s: pd.Series) -> str:
     return "text"
 
 
+def _technical_dtype(s: pd.Series) -> str:
+    """The name a data scientist would use, beside the plain-English one.
+
+    Kami's job is to get you working today AND to leave you able to hold a
+    conversation tomorrow. "whole numbers" is what you need to understand the
+    column; "integer" is what everyone else will call it, and what every error
+    message, tutorial and job interview will say. Showing both costs one word
+    and saves you having to unlearn anything.
+
+    Reports the CONCEPT (integer, float, boolean, string) rather than only the
+    pandas dtype, because int64 vs int32 is an implementation detail nobody
+    needs on day one - but the real dtype is shown too, since that IS what
+    df.dtypes will print back at you.
+    """
+    if pd.api.types.is_bool_dtype(s):
+        return "boolean"
+    if pd.api.types.is_datetime64_any_dtype(s):
+        return "datetime"
+    if pd.api.types.is_integer_dtype(s):
+        return "integer"
+    if pd.api.types.is_float_dtype(s):
+        # Deliberately still 'float' even when every value happens to be whole.
+        # The plain-English label says "whole numbers" because that is what you
+        # SEE; the technical label says float because that is what it IS, and
+        # the gap between those two is worth noticing early - it is the reason
+        # 3.0 == 3 but type(3.0) != type(3).
+        return "float"
+    if isinstance(s.dtype, pd.CategoricalDtype):
+        return "category"
+    # Text has two names depending on your pandas. Older versions store it as
+    # 'object' - the least intuitive name pandas ships, and one beginners
+    # reliably misread as something exotic. Newer versions have a real string
+    # dtype. Report whichever is actually true, because that is what
+    # df.dtypes will print back at you.
+    dt = str(s.dtype).lower()
+    if dt == "object":
+        return "object (text)"
+    if dt in ("str", "string") or dt.startswith("string"):
+        return "string"
+    return str(s.dtype)
+
+
 def _example_values(s: pd.Series, k: int = 3) -> str:
     """A short, readable sample of the real values in a column."""
     seen = s.dropna().unique()[:k]
@@ -1685,6 +1727,7 @@ def _column_profile(data: pd.DataFrame, max_cols: int = 50) -> list[str]:
     for col in cols[:max_cols]:
         s = data[col]
         kind = _plain_dtype(s)
+        tech = _technical_dtype(s)
         examples = _example_values(s)
         distinct = s.nunique(dropna=True)
         missing = int(s.isna().sum())
@@ -1693,9 +1736,23 @@ def _column_profile(data: pd.DataFrame, max_cols: int = 50) -> list[str]:
             notes.append(f"{missing:,} missing")
         if distinct == n_rows and n_rows > 0 and not pd.api.types.is_float_dtype(s):
             notes.append("looks like an ID")
-        prefix = f"      {str(col):<{width}}  {kind}, e.g. "
+        # Plain English first because that is what makes the column make sense;
+        # the real term in brackets because that is what everyone else calls it.
+        #
+        # The name is TRUNCATED to width, not just padded to it. Padding alone
+        # meant one 60-character column name knocked every other row out of
+        # alignment - and, once the type name was added, pushed the line past
+        # the width budget entirely.
+        name = str(col)
+        if len(name) > width:
+            name = name[:width - 1] + "…"
+        prefix = f"      {name:<{width}}  {kind} ({tech}), e.g. "
         suffix = f"   ({', '.join(notes)})"
-        avail = max(10, 96 - len(prefix) - len(suffix))
+        # 100 is the line budget, and the floor is small on purpose. A floor of
+        # 10 handed out ten characters for examples even when only one was
+        # actually free, so a row with a long name and short values (1, 2, 3)
+        # sailed past the budget without ever triggering truncation.
+        avail = max(6, 100 - len(prefix) - len(suffix))
         if len(examples) > avail:
             examples = examples[:avail - 3].rstrip(", ") + "..."
         lines.append(prefix + examples + suffix)
@@ -1906,6 +1963,21 @@ def look(data=_OMITTED, target: str | None = None,
     _emit("   What each column holds:")
     for line in _column_profile(data):
         _emit(line)
+    _emit(_wrap(
+        "   The word in brackets is what a data scientist would call it - "
+        "integer, float, boolean, object. Same column, standard name. You'll "
+        "meet those words in every tutorial and error message, so kami shows "
+        "both rather than making you translate later.",
+        first="   ", indent="   "))
+    if any(pd.api.types.is_float_dtype(data[c])
+           and len(data[c].dropna())
+           and (data[c].dropna() == data[c].dropna().round()).all()
+           for c in data.columns):
+        _emit(_wrap(
+            "   Note a column can read as \"whole numbers\" and still be a "
+            "float - that just means pandas is storing 3 as 3.0. It behaves "
+            "like a decimal, so don't be surprised by a .0 on the end.",
+            first="   ", indent="   "))
 
     missing_per_col = data.isna().sum()
     cols_with_missing = missing_per_col[missing_per_col > 0]
