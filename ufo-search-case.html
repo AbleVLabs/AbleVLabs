@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="Semantic search over 80,000 reports so a query finds matching sightings even with zero shared words.">
+<meta name="theme-color" content="#04050a">
+<meta property="og:title" content="Search 80,000 UFO Reports by Meaning · AbleV Labs">
+<meta property="og:description" content="Semantic search over 80,000 reports so a query finds matching sightings even with zero shared words.">
+<title>Search 80,000 UFO Reports by Meaning · AbleV Labs</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Bebas+Neue&family=Rajdhani:wght@300;400;500;600;700&family=Space+Mono:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
+<style>
+*,*::before,*::after{margin:0;padding:0;box-sizing:border-box}
+:root{--bg:#04050a;--bg2:#080c14;--accent:#00d4ff;--accent2:#6c3fff;--gold:#e8960a;
+  --ember:#c23b22;--green:#00ff88;--text:#e8edf5;--muted:#5a6480;--dim:#2a3050;
+  --border:rgba(0,212,255,.12);--card:rgba(8,14,26,.72)}
+html{scroll-behavior:smooth}
+body{background:var(--bg);color:var(--text);font-family:'Rajdhani',sans-serif;overflow-x:hidden;position:relative}
+#stars{position:fixed;inset:0;z-index:0;pointer-events:none}
+.grid-bg{position:fixed;inset:0;z-index:0;pointer-events:none;
+  background-image:linear-gradient(rgba(0,212,255,.02) 1px,transparent 1px),linear-gradient(90deg,rgba(0,212,255,.02) 1px,transparent 1px);
+  background-size:72px 72px}
+body::after{content:'';position:fixed;inset:0;z-index:9990;pointer-events:none;
+  background:repeating-linear-gradient(0deg,transparent,transparent 2px,rgba(0,0,0,.025) 2px,rgba(0,0,0,.025) 4px)}
+a{color:inherit}
+nav{position:fixed;top:0;left:0;right:0;z-index:200;display:flex;align-items:center;justify-content:space-between;
+  padding:1.15rem 3rem;background:rgba(4,5,10,.88);backdrop-filter:blur(14px);border-bottom:1px solid var(--border)}
+.logo{font-family:'Rajdhani',sans-serif;font-size:1rem;font-weight:700;letter-spacing:.2em;text-transform:uppercase;color:#fff;text-decoration:none}
+.logo b{color:var(--accent)}
+.back{font-family:'Space Mono',monospace;font-size:.62rem;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);text-decoration:none;transition:color .2s}
+.back:hover{color:var(--accent)}
+.wrap{position:relative;z-index:1;max-width:1080px;margin:0 auto;padding:0 3rem}
+section{position:relative;z-index:1}
+#hero{min-height:72vh;display:flex;flex-direction:column;justify-content:center;padding:7rem 3rem 3rem;max-width:1080px;margin:0 auto}
+.kicker{font-family:'Space Mono',monospace;font-size:.62rem;letter-spacing:.28em;text-transform:uppercase;color:var(--green);margin-bottom:1.4rem}
+.hero-title{font-family:'Bebas Neue',sans-serif;font-size:clamp(3rem,9vw,6.5rem);line-height:.9;letter-spacing:.02em;color:#fff}
+.hero-title .c{color:var(--accent)}
+.hero-sub{font-family:'Rajdhani',sans-serif;font-size:1.2rem;color:var(--muted);max-width:64ch;line-height:1.65;margin:1.6rem 0 0}
+.stack{display:flex;flex-wrap:wrap;gap:8px;margin-top:1.8rem}
+.stack span{font-family:'Space Mono',monospace;font-size:.62rem;letter-spacing:.06em;color:var(--muted);border:1px solid var(--dim);border-radius:20px;padding:5px 12px}
+.sec-head{display:flex;align-items:baseline;justify-content:space-between;margin:0 0 2rem;padding-bottom:.8rem;border-bottom:1px solid rgba(255,255,255,.05)}
+.sec-label{font-family:'Space Mono',monospace;font-size:.62rem;letter-spacing:.2em;color:var(--muted);text-transform:uppercase}
+.sec-num{font-family:'Bebas Neue',sans-serif;font-size:2.6rem;color:transparent;-webkit-text-stroke:1px var(--dim);line-height:1}
+.pad{padding:4rem 0}
+/* ---- card grid (hub) ---- */
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:1.2rem}
+.pcard{display:flex;flex-direction:column;background:var(--card);border:1px solid var(--border);border-radius:16px;
+  padding:1.5rem 1.5rem 1.4rem;text-decoration:none;transition:transform .18s,border-color .18s,box-shadow .18s;position:relative;overflow:hidden}
+.pcard:hover{transform:translateY(-4px);border-color:rgba(0,212,255,.4);box-shadow:0 24px 60px -40px rgba(0,212,255,.7)}
+.pcard .eyebrow{font-family:'Space Mono',monospace;font-size:.56rem;letter-spacing:.16em;text-transform:uppercase;color:var(--accent);margin-bottom:.9rem;display:flex;justify-content:space-between;align-items:center}
+.pcard .status{color:var(--green)}
+.pcard .status.doc{color:var(--gold)}
+.pcard h3{font-family:'Bebas Neue',sans-serif;font-size:1.7rem;line-height:1.02;letter-spacing:.02em;color:#fff;margin-bottom:.6rem}
+.pcard .desc{font-family:'Rajdhani',sans-serif;font-size:1rem;line-height:1.5;color:var(--muted);flex:1}
+.pcard .foot{display:flex;align-items:center;justify-content:space-between;margin-top:1.3rem;padding-top:1.1rem;border-top:1px solid rgba(255,255,255,.06)}
+.pcard .stat .v{font-family:'Bebas Neue',sans-serif;font-size:1.7rem;color:var(--accent);line-height:1}
+.pcard .stat .l{font-family:'Space Mono',monospace;font-size:.5rem;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin-top:.25rem}
+.pcard .go{font-family:'Space Mono',monospace;font-size:.6rem;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);transition:color .18s}
+.pcard:hover .go{color:var(--accent)}
+.pcard .tags{display:flex;flex-wrap:wrap;gap:5px;margin-top:1rem}
+.pcard .tags span{font-family:'Space Mono',monospace;font-size:.54rem;color:var(--muted);border:1px solid var(--dim);border-radius:14px;padding:2px 8px}
+/* ---- standalone case page ---- */
+.case{background:var(--card);border:1px solid var(--border);border-radius:20px;overflow:hidden;box-shadow:0 30px 80px -50px rgba(0,212,255,.5)}
+.case-top{padding:1.8rem 2rem 1.4rem;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;flex-wrap:wrap}
+.case-top h2{font-family:'Bebas Neue',sans-serif;font-size:2.2rem;color:#fff;letter-spacing:.02em;line-height:1}
+.case-top .tag{font-family:'Space Mono',monospace;font-size:.56rem;letter-spacing:.12em;text-transform:uppercase;color:var(--green);border:1px solid rgba(0,255,136,.35);border-radius:20px;padding:4px 10px;white-space:nowrap}
+.case-body{padding:1.6rem 2rem 2rem}
+.qa{margin-bottom:1.5rem}
+.qa .q{font-family:'Space Mono',monospace;font-size:.6rem;letter-spacing:.16em;text-transform:uppercase;color:var(--accent);margin-bottom:.4rem}
+.qa p{color:var(--muted);font-size:1rem;line-height:1.7}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:.9rem;margin:1.6rem 0}
+.metric{background:#04070e;border:1px solid var(--dim);border-radius:12px;padding:1rem}
+.metric .v{font-family:'Bebas Neue',sans-serif;font-size:2rem;color:var(--accent);line-height:1}
+.metric .v.g{color:var(--green)}
+.metric .l{font-family:'Space Mono',monospace;font-size:.54rem;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin-top:.4rem}
+.pill-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:.6rem}
+.pill-row span{font-family:'Space Mono',monospace;font-size:.58rem;color:var(--muted);border:1px solid var(--dim);border-radius:16px;padding:3px 10px}
+.btns{display:flex;gap:.9rem;flex-wrap:wrap;margin-top:1.6rem}
+.btn{font-family:'Space Mono',monospace;font-size:.66rem;letter-spacing:.12em;text-transform:uppercase;padding:.85rem 1.7rem;text-decoration:none;border:1px solid;transition:.2s;border-radius:10px}
+.btn-fill{background:var(--accent);color:#001018;border-color:var(--accent)}
+.btn-fill:hover{background:#fff;border-color:#fff;box-shadow:0 0 30px -6px rgba(0,212,255,.7)}
+.btn-ghost{background:transparent;color:var(--muted);border-color:var(--dim)}
+.btn-ghost:hover{color:#fff;border-color:rgba(255,255,255,.25)}
+footer{position:relative;z-index:1;display:flex;justify-content:space-between;align-items:center;padding:1.5rem 3rem;border-top:1px solid rgba(255,255,255,.05);flex-wrap:wrap;gap:1rem;margin-top:2rem}
+.ft{font-family:'Space Mono',monospace;font-size:.58rem;letter-spacing:.12em;color:var(--dim)}
+.ft a{text-decoration:none;transition:color .2s;margin-left:1.4rem}.ft a:hover{color:var(--accent)}
+@media(max-width:768px){nav{padding:1rem 1.4rem}.wrap{padding:0 1.4rem}#hero{padding:6rem 1.4rem 3rem}.case-body{padding:1.4rem}.case-top{padding:1.4rem}footer{padding:1.5rem 1.4rem}}
+</style>
+</head>
+<body>
+<canvas id="stars"></canvas>
+<div class="grid-bg"></div>
+<nav>
+  <a href="https://ablevlabs.com/" class="logo">Able<b>V</b>Labs</a>
+  <a href="/data-science.html" class="back">&larr; Data Science</a>
+</nav>
+
+<section id="hero" style="min-height:auto;padding-top:8rem;padding-bottom:1rem">
+  <div class="kicker">NLP &middot; Case Study 06</div>
+  <h1 class="hero-title" style="font-size:clamp(2.4rem,6vw,4.2rem)">Search 80,000 UFO Reports by Meaning</h1>
+  <p class="hero-sub">Semantic search over 80,000 reports so a query finds matching sightings even with zero shared words.</p>
+</section>
+
+<section class="pad" style="padding-top:1.5rem"><div class="wrap">
+  <div class="case">
+    <div class="case-top">
+      <div class="pill-row" style="margin-top:0"><span>NLP</span><span>Embeddings</span><span>Runs in-browser</span></div>
+      <span class="tag">Live semantic search</span>
+    </div>
+    <div class="case-body">
+      <div class="qa">
+        <div class="q">The question</div>
+        <p>Keyword search breaks when people describe the same thing with different words. Can we search 80,000 real UFO reports by meaning instead, so a query like a silent triangle over the highway finds a report about a triangular craft hovering above the road, even with zero shared words?</p>
+      </div>
+      <div class="qa">
+        <div class="q">The data</div>
+        <p>The full NUFORC report archive (via TidyTuesday): about 80,000 free-text sighting descriptions. The page pulls the real reports at runtime and indexes a live sample of them.</p>
+      </div>
+      <div class="qa">
+        <div class="q">The approach</div>
+        <p>This is modern NLP: a sentence-embedding transformer (all-MiniLM-L6-v2) is downloaded and run entirely in the browser with WebAssembly (transformers.js), no server. Each report becomes a 384-dimensional vector that captures its meaning; your query becomes one too; and results are ranked by cosine similarity. The index is built once and cached in the browser (IndexedDB), so later searches are instant.</p>
+      </div>
+      <div class="qa">
+        <div class="q">What it shows</div>
+        <p>Real semantic search: type a vibe and the model surfaces sightings that mean the same thing, not ones that happen to share a word. It is the same technique behind modern search, recommendations, and retrieval-augmented AI, running live on a static page with no backend at all. Try a query like lights that changed color then vanished and watch it rank the closest real reports.</p>
+      </div>
+      <div class="metrics">
+        <div class="metric"><div class="v">80,332</div><div class="l">reports in the archive</div></div>
+        <div class="metric"><div class="v">384-d</div><div class="l">embedding per report</div></div>
+        <div class="metric"><div class="v">0</div><div class="l">servers (runs in-browser)</div></div>
+        <div class="metric"><div class="v g">cosine</div><div class="l">similarity ranking</div></div>
+      </div>
+      <div class="qa">
+        <div class="q">Skills demonstrated</div>
+        <div class="pill-row"><span>NLP</span><span>sentence embeddings</span><span>semantic / vector search</span><span>cosine similarity</span><span>transformers.js</span><span>in-browser ML (WASM)</span><span>IndexedDB caching</span><span>data wrangling</span></div>
+      </div>
+      <div class="btns">
+        <a class="btn btn-fill" href="/ufo-search.html">Open the live semantic search &#8599;</a>
+      </div>
+    </div>
+  </div>
+</div></section>
+
+<footer>
+  <span class="ft">&copy; 2026 AbleVLabs &middot; Carlos Abel Vivanco</span>
+  <span class="ft">
+    <a href="/data-science.html">Data science &#8599;</a>
+    <a href="https://github.com/AbleVLabs" target="_blank" rel="noopener">GitHub &#8599;</a>
+    <a href="https://ablevlabs.com/">ablevlabs.com &#8599;</a>
+  </span>
+</footer>
+
+<script>
+(function(){var c=document.getElementById('stars');if(!c)return;var x=c.getContext('2d'),s=[];
+function size(){c.width=innerWidth;c.height=innerHeight;}size();addEventListener('resize',size);
+for(var i=0;i<110;i++)s.push({x:Math.random(),y:Math.random(),r:Math.random()*1.1+.2,a:Math.random()*.5+.15,d:Math.random()*.012+.003});
+function draw(){x.clearRect(0,0,c.width,c.height);for(var i=0;i<s.length;i++){var p=s[i];p.a+=p.d;if(p.a>.7||p.a<.12)p.d=-p.d;
+x.beginPath();x.arc(p.x*c.width,p.y*c.height,p.r,0,6.283);x.fillStyle='rgba(0,212,255,'+p.a.toFixed(3)+')';x.fill();}requestAnimationFrame(draw);}
+if(!matchMedia('(prefers-reduced-motion: reduce)').matches)draw();})();
+</script>
+</body>
+</html>
